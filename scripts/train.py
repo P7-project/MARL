@@ -10,6 +10,7 @@ from rich.console import Console
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from marl.rendering import add_render_arguments
+from marl.reward_funcs import REWARD_FUNCTIONS
 from marl.training.trainer import train
 from marl.woca_r_rl.ppo import train_ppo
 from marl.woca_r_rl.dqn import train_dqn
@@ -27,6 +28,7 @@ class UpdateFunction(Enum):
 def main() -> None:
     parser: argparse.ArgumentParser = build_parser()
     args: argparse.Namespace = parser.parse_args()
+    args.run_name = args.run_name or build_default_run_name(args.update_function)
     
     if args.update_function == UpdateFunction.wocar_ppo.value:
         train_ppo(args)
@@ -56,11 +58,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--save", type=str, default=get_default_save_name())
     parser.add_argument("--logdir", type=str, default="runs")
-    parser.add_argument("--run-name", type=str, default=datetime.now().strftime("%Y%m%d-%H%M%S"))
+    parser.add_argument("--run-name", type=str, default=None)
     parser.add_argument(
         "--update-function",
         choices=[f.value for f in UpdateFunction],
         default=UpdateFunction.mappo.value,
+    )
+    parser.add_argument(
+        "--reward",
+        choices=list(REWARD_FUNCTIONS),
+        default="mean",
+        help="Reward function for the highway env (marl.reward_funcs)",
     )
     parser.add_argument("--kappa-reg", type=float, default=0.1) # Weight of the regularizer term in the actor loss. The paper grid-searches {0.01, 0.03, 0.1, 0.3, 1.0}. "where κ_wst and κ_reg are hyperparameters balancing between natural performance and robustness"
     parser.add_argument("--eps-final", type=float, default=0.075) # Final attack radius ε, the value epsilon_schedule ramps to.    
@@ -72,14 +80,30 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--kappa-wst-shape", choices=["linear", "exponential"], default="linear") # linear or exponential, the ramp shape. Exponential only on Ant.
 
     # WocaR-DQN only (read by train_dqn)
+    parser.add_argument("--adam-eps", type=float, default=1.5e-4) 
+    parser.add_argument("--regularizer-margin", type=float, default=1)
+    parser.add_argument(
+        "--dqn-env",
+        choices=["highway", "intersection"],
+        default="highway",
+        help="Environment for WocaR-DQN",
+    )
     parser.add_argument("--hidden", type=int, default=64)  # width of the three Q-networks
-    parser.add_argument("--tau", type=float, default=0.005)  # soft-update coefficient for Q_v'
-    parser.add_argument("--lr", type=float, default=1e-4)  # learning rate for Q_v, Q_phi and Q_r
+    parser.add_argument("--target-update-every", type=int, default=2000)  # placeholder: official update_target_frame is in the base config
+    parser.add_argument("--worst-ratio", type=float, default=0.1)  # official worst_ratio: weight of Q_phi in the target-action mix
+    parser.add_argument("--worst-rate", type=int, default=100)  # Q_phi step every N updates
+    parser.add_argument("--worst-eps-final", type=float, default=0.005)  # radius of the worst-case loss; pixel scale in the official config, tune for ours
+    parser.add_argument("--worst-schedule", type=int, default=0)  # ramp length is max(total-steps, this)
+    parser.add_argument("--worst-kappa-final", type=float, default=0.1)  # TD weight ramps 1 -> this
+    parser.add_argument("--reachable-eps", type=float, default=1e-7)  # official radius for the reachable-action set
+    parser.add_argument("--reachable-eps-scheduled", action="store_true")  # use the scheduled eps instead (paper description)    parser.add_argument("--lr", type=float, default=1e-4)  # learning rate for Q_v, Q_phi and Q_r
+    parser.add_argument("--mse-loss", action="store_true")  # MSE instead of Huber
     parser.add_argument("--buffer-size", type=int, default=100_000)  # replay buffer capacity, in transitions (one per agent per env step)
     parser.add_argument("--warmup", type=int, default=5_000)  # transitions in the buffer before updates start; also when eps_t starts ramping
     parser.add_argument("--batch-size", type=int, default=64)  # minibatch size per update
     parser.add_argument("--explore-steps", type=int, default=50_000)  # env steps over which the exploration probability decays
     parser.add_argument("--explore-final", type=float, default=0.05)  # final epsilon-greedy exploration probability
+    parser.add_argument("--lr", type=float, default=1e-4) 
     return parser
 
 
@@ -96,6 +120,10 @@ def _highest_save_number(save_directory: Path) -> int:
         if match is not None:
             numbers.append(int(match.group(1)))
     return max(numbers, default=0)
+
+def build_default_run_name(update_function: str) -> str:
+    timestamp: str = datetime.now().strftime("%d_%H-%M-%S")
+    return f"{update_function}_{timestamp}"
 
 
 if __name__ == "__main__":
