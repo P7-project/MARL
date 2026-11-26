@@ -6,19 +6,32 @@ import gymnasium as gym
 import numpy as np
 from highway_env import utils
 from highway_env.envs.highway_env import HighwayEnv
+from highway_env.envs.intersection_env import ConnectedLaneMultiAgentIntersectionEnv
 from highway_env.vehicle.controller import ControlledVehicle
 
 from .reward_funcs import get_reward_function
+
+
+# A highway episode ends as soon as any controlled vehicle crashes, so a
+# teammate's crash already ends the episode for everyone and the mixed term
+# mostly shapes the driving reward: a larger weight keeps it visible.
+DEFAULT_HIGHWAY_TEAM_WEIGHT: float = 0.25
+# An intersection episode ends per agent, so a crashed teammate's negative
+# reward is mixed into the survivors again on every remaining step and those
+# steps accumulate: a smaller per-step weight already makes a crash costly.
+DEFAULT_INTERSECTION_TEAM_WEIGHT: float = 0.1
 
 
 class TeamHighwayEnv(HighwayEnv):
     """Highway driving with one reward per controlled vehicle and a shared episode outcome."""
 
     @classmethod
-    def default_config(cls) -> dict:
-        """HighwayEnv's config plus the name of the reward function (see marl.reward_funcs)."""
-        config = super().default_config()
-        config["reward_function"] = "mean"
+    def default_config(cls) -> dict[str, Any]:
+        """HighwayEnv's config plus the reward function name and its team weight."""
+        config: dict[str, Any] = super().default_config()
+        config["reward_function"] = "team"
+        config["team_reward_weight"] = DEFAULT_HIGHWAY_TEAM_WEIGHT
+        config["render_agents"] = 1  # camera views in the window, one per controlled car
         return config
 
     def configure(self, config: dict) -> None:
@@ -30,6 +43,25 @@ class TeamHighwayEnv(HighwayEnv):
         """HighwayEnv.step, but the reward is one value per controlled vehicle."""
         obs, _reward, terminated, truncated, info = super().step(action)
         return obs, self._last_vehicle_rewards, terminated, truncated, info
+
+    def render(self):
+        """HighwayEnv.render; in human mode drawn by the multi-agent viewer that highlights attacked cars.
+
+        Other modes (e.g. rgb_array) keep the stock viewer, which returns a real frame.
+        """
+        if self.render_mode == "human" and self.viewer is None:
+            from .render_viewer import MultiAgentEnvViewer  # pygame only when rendering
+
+            self.viewer = MultiAgentEnvViewer(self)
+        return super().render()
+
+    def set_attacked_agents(self, agent_indices: list[int]) -> None:
+        """Set the agents whose vehicles should be highlighted during rendering."""
+        self.attacked_agents = set(agent_indices)
+
+        # Mark each controlled vehicle according to whether its agent is attacked.
+        for agent_idx, vehicle in enumerate(self.controlled_vehicles):
+            vehicle.attacked = agent_idx in self.attacked_agents
 
     def _reward(self, action) -> float:
         """Run the reward function once for this step, store the per-vehicle rewards and return their mean."""
@@ -84,6 +116,12 @@ class TeamHighwayEnv(HighwayEnv):
             "on_road_reward": float(vehicle.on_road),
         }
 
+    def raw_vehicle_rewards(self) -> tuple[float, ...]:
+        """The stock per-vehicle driving rewards, before the reward function mixes them."""
+        return tuple(
+            float(self._agent_reward(vehicle)) for vehicle in self.controlled_vehicles
+        )
+
     def _is_terminated(self) -> bool:
         """The episode is over if any controlled vehicle crashed or, if configured, left the road."""
         return any(
@@ -105,33 +143,96 @@ class TeamHighwayEnv(HighwayEnv):
         return info
 
 
+class TeamIntersectionEnv(ConnectedLaneMultiAgentIntersectionEnv):
+    """Intersection driving with one reward per controlled vehicle and per-agent termination.
+
+    ``step`` replaces ``MultiAgentWrapper`` (which ``intersection-multi-agent-v2``
+    uses) on purpose: it returns the per-agent rewards computed by the configured
+    reward function together with ``info["agents_terminated"]``, so the reward can
+    come from ``marl.reward_funcs`` instead of the stock cooperative mean.
+    """
+
+    @classmethod
+    def default_config(cls) -> dict[str, Any]:
+        """V2's config plus the reward function name and its team weight."""
+        config: dict[str, Any] = super().default_config()
+        config["reward_function"] = "team"
+        config["team_reward_weight"] = DEFAULT_INTERSECTION_TEAM_WEIGHT
+        return config
+
+    def configure(self, config: dict) -> None:
+        """Configure the env, build the reward function and reset the per-step caches."""
+        super().configure(config)
+        self.reward_function = get_reward_function(self.config["reward_function"])
+        self._last_vehicle_rewards: tuple[float, ...] = ()
+        self._last_action: Any = None
+
+    def step(self, action) -> tuple:
+        """Stock step, with per-agent rewards and per-agent termination instead of the team mean."""
+        obs, _reward, _terminated, truncated, info = super().step(action)
+        return obs, self._last_vehicle_rewards, info["agents_terminated"], truncated, info
+
+    def _reward(self, action) -> float:
+        """Run the reward function once for this step, store the per-vehicle rewards and return their mean."""
+        self._last_action = action
+        self._last_vehicle_rewards = self.reward_function(self)
+        return float(np.mean(self._last_vehicle_rewards))
+
+    def raw_vehicle_rewards(self) -> tuple[float, ...]:
+        """The stock IntersectionEnv per-vehicle rewards for the action being rewarded."""
+        return tuple(
+            float(self._agent_reward(self._last_action, vehicle))
+            for vehicle in self.controlled_vehicles
+        )
+
+
 gym.register(id="team-highway-v0", entry_point=TeamHighwayEnv)
+gym.register(id="team-intersection-v0", entry_point=TeamIntersectionEnv)
+
 
 def make_env(
     n_agents: int = 3,
-    render_mode=None,
+    render_mode: str | None = None,
     name: str = "highway",
-    reward_function: str = "mean",
+    reward_function: str = "team",
+    team_weight: float | None = None,
+    render_agents: int | None = None,
 ) -> gym.Env:
+    """render_agents (camera views in the window) only applies to highway."""
+    if team_weight is not None and (team_weight < 0.0 or team_weight > 1.0):
+        raise ValueError(f"team_weight must be in [0, 1], got {team_weight}")
     if name == "intersection":
-        return make_intersection_env(n_agents, render_mode)
+        return make_intersection_env(n_agents, render_mode, reward_function, team_weight)
     if name == "highway":
-        return make_highway_env(n_agents, render_mode, reward_function)
+        return make_highway_env(
+            n_agents, render_mode, reward_function, team_weight, render_agents
+        )
     raise ValueError(f"Unknown environment: {name}")
 
 
-def make_intersection_env(n_agents: int = 3, render_mode=None) -> gym.Env:
-    return gym.make(
-        "intersection-multi-agent-v2",
-        config={"controlled_vehicles": n_agents},
-        render_mode=render_mode,
-    )
+def make_intersection_env(
+    n_agents: int = 3,
+    render_mode: str | None = None,
+    reward_function: str = "team",
+    team_weight: float | None = None,
+) -> gym.Env:
+    config: dict[str, Any] = {
+        "controlled_vehicles": n_agents,
+        "reward_function": reward_function,
+    }
+    if team_weight is not None:
+        config["team_reward_weight"] = team_weight
+    return gym.make("team-intersection-v0", config=config, render_mode=render_mode)
 
 
 def make_highway_env(
-    n_agents: int = 3, render_mode=None, reward_function: str = "mean"
+    n_agents: int = 3,
+    render_mode: str | None = None,
+    reward_function: str = "team",
+    team_weight: float | None = None,
+    render_agents: int | None = None,
 ) -> gym.Env:
-    config = {
+    config: dict[str, Any] = {
         "controlled_vehicles": n_agents,
         "reward_function": reward_function,
         "observation": {
@@ -154,6 +255,10 @@ def make_highway_env(
         "policy_frequency": 1,
         "simulation_frequency": 15,
     }
+    if team_weight is not None:
+        config["team_reward_weight"] = team_weight
+    if render_agents is not None:
+        config["render_agents"] = render_agents
     return gym.make("team-highway-v0", config=config, render_mode=render_mode)
 
 
