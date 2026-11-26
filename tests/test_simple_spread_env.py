@@ -1,3 +1,4 @@
+import sys
 from argparse import Namespace
 from pathlib import Path
 from unittest.mock import Mock
@@ -22,6 +23,8 @@ from src.marl.woca_r_rl import dqn
 # re-registers the team envs. Restore the registrations so every test module keeps
 # building the `src.marl` classes.
 _registered_envs = dict(gym.registry)
+# scripts/train.py imports config_argument_parser as a top-level module.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from scripts.train import build_parser  # noqa: E402
 
 gym.registry.update(_registered_envs)
@@ -114,19 +117,19 @@ def test_time_limit_truncates_without_terminating_and_keeps_the_final_obs() -> N
 
 def test_train_cli_defaults_to_simple_spread_and_keeps_the_old_env_flag() -> None:
     parser = build_parser()
-    assert parser.parse_args([]).env == "simple_spread"
-    assert parser.parse_args(["--env", "highway"]).env == "highway"
-    assert parser.parse_args(["--dqn-env", "intersection"]).env == "intersection"
+    assert parser.parse([]).env == "simple_spread"
+    assert parser.parse(["--env", "highway"]).env == "highway"
+    assert parser.parse(["--dqn-env", "intersection"]).env == "intersection"
 
 
 def test_mappo_rejects_the_dqn_only_intersection_env() -> None:
-    args = build_parser().parse_args(["--env", "intersection"])
+    args = build_parser().parse(["--env", "intersection"])
     with pytest.raises(ValueError, match="MAPPO supports"):
         trainer.train(args)
 
 
 def test_dqn_still_accepts_the_legacy_namespace_field(monkeypatch: pytest.MonkeyPatch) -> None:
-    args = build_parser().parse_args([])
+    args = build_parser().parse([])
     del args.env
     args.dqn_env = "intersection"
     make_legacy_env = Mock(side_effect=RuntimeError("environment selected"))
@@ -153,6 +156,7 @@ def _record_env_names(monkeypatch: pytest.MonkeyPatch, module: object) -> list[s
         name: str = "highway",
         reward_function: str = "team",
         team_weight: float | None = None,
+        render_agents: int | None = None,
     ) -> gym.Env:
         names.append(name)
         return make_env(n_agents, name=name)
@@ -216,7 +220,7 @@ def test_simple_spread_checkpoint_trains_and_plays_back(
 ) -> None:
     monkeypatch.setenv("SDL_VIDEO_DRIVER", "dummy")  # human rendering without a window
     checkpoint_path = tmp_path / f"{update_function}.pt"
-    args: Namespace = build_parser().parse_args(
+    args: Namespace = build_parser().parse(
         [
             "--update-function", update_function,
             "--agents", str(N_AGENTS),

@@ -36,6 +36,7 @@ class TeamHighwayEnv(HighwayEnv):
         config: dict[str, Any] = super().default_config()
         config["reward_function"] = "team"
         config["team_reward_weight"] = DEFAULT_HIGHWAY_TEAM_WEIGHT
+        config["render_agents"] = 1  # camera views in the window, one per controlled car
         return config
 
     def configure(self, config: dict) -> None:
@@ -47,6 +48,25 @@ class TeamHighwayEnv(HighwayEnv):
         """HighwayEnv.step, but the reward is one value per controlled vehicle."""
         obs, _reward, terminated, truncated, info = super().step(action)
         return obs, self._last_vehicle_rewards, terminated, truncated, info
+
+    def render(self):
+        """HighwayEnv.render; in human mode drawn by the multi-agent viewer that highlights attacked cars.
+
+        Other modes (e.g. rgb_array) keep the stock viewer, which returns a real frame.
+        """
+        if self.render_mode == "human" and self.viewer is None:
+            from .render_viewer import MultiAgentEnvViewer  # pygame only when rendering
+
+            self.viewer = MultiAgentEnvViewer(self)
+        return super().render()
+
+    def set_attacked_agents(self, agent_indices: list[int]) -> None:
+        """Set the agents whose vehicles should be highlighted during rendering."""
+        self.attacked_agents = set(agent_indices)
+
+        # Mark each controlled vehicle according to whether its agent is attacked.
+        for agent_idx, vehicle in enumerate(self.controlled_vehicles):
+            vehicle.attacked = agent_idx in self.attacked_agents
 
     def _reward(self, action) -> float:
         """Run the reward function once for this step, store the per-vehicle rewards and return their mean."""
@@ -181,10 +201,12 @@ def make_env(
     name: str = LEGACY_ENV_NAME,
     reward_function: str = "team",
     team_weight: float | None = None,
+    render_agents: int | None = None,
 ) -> gym.Env:
     """Build the named team environment with one observation and action per agent.
 
     The reward options apply only to the driving envs; Simple Spread ignores them.
+    render_agents (camera views in the window) only applies to highway.
     """
     if team_weight is not None and (team_weight < 0.0 or team_weight > 1.0):
         raise ValueError(f"team_weight must be in [0, 1], got {team_weight}")
@@ -193,7 +215,9 @@ def make_env(
     if name == "intersection":
         return make_intersection_env(n_agents, render_mode, reward_function, team_weight)
     if name == "highway":
-        return make_highway_env(n_agents, render_mode, reward_function, team_weight)
+        return make_highway_env(
+            n_agents, render_mode, reward_function, team_weight, render_agents
+        )
     raise ValueError(f"Unknown environment: {name}")
 
 
@@ -217,6 +241,7 @@ def make_highway_env(
     render_mode: str | None = None,
     reward_function: str = "team",
     team_weight: float | None = None,
+    render_agents: int | None = None,
 ) -> gym.Env:
     config: dict[str, Any] = {
         "controlled_vehicles": n_agents,
@@ -243,6 +268,8 @@ def make_highway_env(
     }
     if team_weight is not None:
         config["team_reward_weight"] = team_weight
+    if render_agents is not None:
+        config["render_agents"] = render_agents
     return gym.make("team-highway-v0", config=config, render_mode=render_mode)
 
 
