@@ -53,6 +53,7 @@ import numpy as np
 from highway_env.envs.common.abstract import AbstractEnv
 from torch.utils.tensorboard import SummaryWriter
 
+from ..attacks.bounds import DEFAULT_OBSERVATION_BOUNDS
 from ..attacks.registry import ObservationAttack
 from ..env import LEGACY_ENV_NAME, any_vehicle_crashed, build_actor_obs, flatten_obs, make_env
 
@@ -466,13 +467,14 @@ def train_dqn(args: Namespace, console: Console) -> None:
             trainer = build_vanilla_trainer(obs_dim, n_agents, n_actions, args, device)
             policy_weights = trainer.q_state_dict
         else:
-            observation_bounds = (-1.0, 1.0)
-            if env_name == "simple_spread":
-                observation_bounds = (
-                    float(first_observation_space.low.min()),
-                    float(first_observation_space.high.max()),
-                )
-            trainer = _build_trainer(obs_dim, n_agents, n_actions, args, device, observation_bounds)
+            trainer = _build_trainer(
+                obs_dim,
+                n_agents,
+                n_actions,
+                args,
+                device,
+                _observation_bounds(env_name, first_observation_space),
+            )
             policy_weights = trainer.robust_q_state_dict
 
         buffer: ReplayBuffer = ReplayBuffer(args.buffer_size, input_dim, device)
@@ -579,6 +581,13 @@ def train_dqn(args: Namespace, console: Console) -> None:
         env.close()
 
 
+def _observation_bounds(env_name: str, observation_space: spaces.Box) -> tuple[float, float]:
+    """Range of one agent's observation: Simple Spread's own (unbounded), else highway-env's [-1, 1]."""
+    if env_name == "simple_spread":
+        return float(observation_space.low.min()), float(observation_space.high.max())
+    return DEFAULT_OBSERVATION_BOUNDS
+
+
 def _team_weight(env: gym.Env) -> float | None:
     """The driving env's resolved team weight, or None for envs without one (MPE2)."""
     unwrapped = env.unwrapped
@@ -607,7 +616,7 @@ def _build_trainer(
     n_actions: int,
     args: Namespace,
     device: torch.device,
-    observation_bounds: tuple[float, float] = (-1.0, 1.0),
+    observation_bounds: tuple[float, float] = DEFAULT_OBSERVATION_BOUNDS,
 ) -> WocaRDQNTrainer:
     input_dim: int = obs_dim + n_agents
     perturbation_scale: Tensor = torch.cat(
@@ -727,6 +736,11 @@ class DqnPlayer(PolicyPlayer):
             team_weight=team_weight,
             render_agents=render_agents,
         )
+        first_observation_space = self._env.observation_space.spaces[0]
+        assert isinstance(first_observation_space, spaces.Box)
+        self._observation_bounds: tuple[float, float] = _observation_bounds(
+            env_name, first_observation_space
+        )  # the attacks clamp to the env's own range
         self._policy: BoundedModule = _build_robust_q(
             obs_dim + n_agents, n_actions, hidden, self._device
         )
@@ -804,7 +818,12 @@ class DqnPlayer(PolicyPlayer):
     ) -> Tensor:
         """Greedy actions under the attack; also counts the changed decisions."""
         perturbed: Tensor = attack(
-            self._policy, actor_obs, self._attack_epsilon, attacked_mask, self._obs_dim
+            self._policy,
+            actor_obs,
+            self._attack_epsilon,
+            attacked_mask,
+            self._obs_dim,
+            observation_bounds=self._observation_bounds,
         )
         actions: Tensor = self._policy(perturbed).argmax(dim=1)
         self._attacked_decisions += int(attacked_mask.sum())

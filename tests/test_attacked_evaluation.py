@@ -21,7 +21,11 @@ from src.marl.woca_r_rl.dqn import DqnPlayer, _build_robust_q, build_dqn_player
 N_AGENTS: int = 5
 HIDDEN: int = 16
 EPISODES: int = 2
-ENV_SIZES: dict[str, tuple[int, int]] = {"highway": (25, 5), "intersection": (105, 3)}
+ENV_SIZES: dict[str, tuple[int, int]] = {
+    "highway": (25, 5),
+    "intersection": (105, 3),
+    "simple_spread": (30, 5),  # 5 agents: 4 + 2 * 5 landmarks + 4 * (5 - 1)
+}
 SCRIPT: Path = Path(__file__).resolve().parents[1] / "scripts" / "evaluate.py"
 
 
@@ -62,6 +66,8 @@ def _fake_attack(
     epsilon: float,
     attacked_mask: torch.Tensor,
     obs_dim: int,
+    *,
+    observation_bounds: tuple[float, float] = (-1.0, 1.0),
 ) -> torch.Tensor:
     """Replace the observations of the masked cars by epsilon."""
     perturbed: torch.Tensor = actor_obs.clone()
@@ -82,6 +88,8 @@ class _FakeAttack:
         epsilon: float,
         attacked_mask: torch.Tensor,
         obs_dim: int,
+        *,
+        observation_bounds: tuple[float, float] = (-1.0, 1.0),
     ) -> torch.Tensor:
         return _fake_attack(q_network, actor_obs, self._scale * epsilon, attacked_mask, obs_dim)
 
@@ -458,3 +466,57 @@ def test_script_rejects_invalid_flags(flags, message) -> None:
     result = subprocess.run(command + flags, capture_output=True, text=True)
     assert result.returncode == 2
     assert message in result.stderr
+
+
+def _clean_and_attacked_obs(
+    checkpoint: dict, monkeypatch, attack_name: str, epsilon: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Observations the policy sees in one decision: clean, then with every car attacked."""
+    player: DqnPlayer = build_dqn_player(checkpoint, render=False)
+    player.start_episode(seed=0)
+    for _ in range(5):  # let the agents move, so positions and velocities are not trivial
+        player.step()
+    seen: list[torch.Tensor] = []
+    forward = player._policy.forward
+
+    def record(actor_obs: torch.Tensor) -> torch.Tensor:
+        seen.append(actor_obs.detach().clone())
+        return forward(actor_obs)
+
+    monkeypatch.setattr(player._policy, "forward", record)
+    _actions_under_attack(player, build_attack(attack_name, seed=0), epsilon, list(range(N_AGENTS)))
+    player.close()
+    return seen[0], seen[-1]  # gradient attacks call the policy in between
+
+
+@pytest.mark.parametrize("attack_name", sorted(ATTACK_BUILDERS))
+def test_attacks_do_not_clip_unbounded_simple_spread_observations(monkeypatch, attack_name) -> None:
+    epsilon: float = 1e-3
+    obs_dim: int = ENV_SIZES["simple_spread"][0]
+    clean, attacked = _clean_and_attacked_obs(
+        _checkpoint("simple_spread"), monkeypatch, attack_name, epsilon
+    )
+    assert (clean[:, :obs_dim].abs() > 1.0).any()  # a [-1, 1] clamp would move these features
+    assert (attacked - clean).abs().max() <= epsilon + 1e-6
+    assert torch.equal(attacked[:, obs_dim:], clean[:, obs_dim:])  # agent IDs unchanged
+
+
+@pytest.mark.parametrize("attack_name", sorted(ATTACK_BUILDERS))
+def test_attacks_still_clip_highway_observations_to_the_unit_range(monkeypatch, attack_name) -> None:
+    obs_dim: int = ENV_SIZES["highway"][0]
+    clean, attacked = _clean_and_attacked_obs(_checkpoint("highway"), monkeypatch, attack_name, 5.0)
+    assert attacked[:, :obs_dim].abs().max() <= 1.0
+    assert not torch.equal(attacked, clean)
+
+
+def test_simple_spread_attacked_evaluation_has_no_crash_rate(tmp_path, capsys) -> None:
+    args: Namespace = _args(_checkpoint("simple_spread"), tmp_path, run_name="run")
+    report: dict = evaluate_attacked(args)
+    assert report["settings"]["env"] == "simple_spread"
+    for result in report["results"]:
+        assert result["crash_rate"] is None
+        assert result["episode_crashes"] == [None] * EPISODES
+        assert np.isfinite(result["episode_returns"]).all()
+    assert "crash_rate=n/a" in capsys.readouterr().out
+    logged = _logged_scalars(tmp_path / "runs" / "attack_evaluation" / "run")
+    assert logged and not any("crash" in tag for tag in logged)
