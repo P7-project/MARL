@@ -63,6 +63,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from ..vanilla_dqn import VanillaDQNTrainer
 
+from ..algorithms import Algorithm
+
+WEIGHTS_KEY: dict[str, str] = {Algorithm.WOCAR_DQN: "robust_q", Algorithm.DQN: "q"}  # checkpoint key of the acting network
+
 
 class Batch(NamedTuple):
     states: Tensor  # [batch, *observation_shape]
@@ -420,9 +424,10 @@ class SARegularizer:
 
 
 def train_dqn(args: Namespace, console: Console) -> None:
-    algorithm: str = getattr(args, "update_function", "wocar_dqn")  # "wocar_dqn" or "dqn"
-    label: str = "vanilla DQN" if algorithm == "dqn" else "WocaR-DQN"
-    log_prefix: str = "dqn" if algorithm == "dqn" else "woca"
+    algorithm: str = getattr(args, "update_function", Algorithm.WOCAR_DQN.value)
+    is_vanilla: bool = algorithm == Algorithm.DQN
+    label: str = "vanilla DQN" if is_vanilla else "WocaR-DQN"
+    log_prefix: str = "dqn" if is_vanilla else "woca"
     with console.status(f"[bold green]Setting up {label}..."):
         if args.total_steps <= args.warmup:
             raise ValueError(f"--total_steps ({args.total_steps}) must be > --warmup ({args.warmup})")
@@ -453,7 +458,7 @@ def train_dqn(args: Namespace, console: Console) -> None:
         n_actions: int = int(first_action_space.n)
         input_dim: int = obs_dim + n_agents
 
-        if algorithm == "dqn":
+        if is_vanilla:
             from ..vanilla_dqn import build_vanilla_trainer  # lazy: vanilla_dqn imports this module
 
             trainer = build_vanilla_trainer(obs_dim, n_agents, n_actions, args, device)
@@ -545,8 +550,8 @@ def train_dqn(args: Namespace, console: Console) -> None:
         if args.save:
             torch.save(
                 {
-                    "algorithm": algorithm,
-                    "q" if algorithm == "dqn" else "robust_q": policy_weights(),
+                    "algorithm": str(algorithm),
+                    WEIGHTS_KEY[algorithm]: policy_weights(),
                     "n_agents": n_agents,
                     "obs_dim": obs_dim,
                     "n_actions": n_actions,
@@ -800,6 +805,6 @@ def build_dqn_player(
         render=render,
         render_agents=render_agents,
     )
-    weights_key: str = "q" if checkpoint.get("algorithm") == "dqn" else "robust_q"
-    player.load_weights(checkpoint[weights_key])
+    algorithm: str = checkpoint.get("algorithm", Algorithm.WOCAR_DQN.value)  
+    player.load_weights(checkpoint[WEIGHTS_KEY[algorithm]])
     return player

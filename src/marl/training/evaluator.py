@@ -21,11 +21,12 @@ from .attack_logging import (
     log_attack_result,
     reserve_attack_folder,
 )
+from ..algorithms import DQN_ALGORITHMS, Algorithm
 
 if TYPE_CHECKING:
     from ..woca_r_rl.dqn import DqnPlayer
 
-ATTACK_ALGORITHMS: tuple[str, ...] = ("wocar_dqn", "dqn")
+DEFAULT_ALGORITHM: str = Algorithm.MAPPO.value  
 ATTACK_RNG_STREAM: int = 1  # keeps the car shuffling independent of the env seeds
 DEFAULT_ALGORITHM: str = "mappo"  # for checkpoints saved before the field existed
 
@@ -45,13 +46,13 @@ def _build_player(checkpoint_path: str) -> PolicyPlayer:
 
 def _builder_for(algorithm: str) -> Callable[[dict], PolicyPlayer]:
     # Imported lazily, so evaluating one algorithm doesn't import the others' dependencies.
-    if algorithm == "mappo":
+    if algorithm == Algorithm.MAPPO:
         from .trainer import build_mappo_player
         return build_mappo_player
-    if algorithm in ("wocar_dqn", "dqn"):
+    if algorithm in DQN_ALGORITHMS:
         from ..woca_r_rl.dqn import build_dqn_player
         return build_dqn_player
-    if algorithm == "wocar_ppo":
+    if algorithm == Algorithm.WOCAR_PPO:
         from ..woca_r_rl.ppo import build_ppo_player
         return build_ppo_player
     raise ValueError(f"Unknown algorithm in checkpoint: {algorithm}")
@@ -140,9 +141,9 @@ def attacked_cars_per_episode(
 def _checked_agent_count(checkpoint: dict) -> int:
     """Number of cars in the checkpoint; only WocaR-DQN and vanilla DQN can be attacked."""
     algorithm: str = checkpoint.get("algorithm", DEFAULT_ALGORITHM)
-    if algorithm not in ATTACK_ALGORITHMS:
+    if algorithm not in DQN_ALGORITHMS:
         raise ValueError(
-            f"--attack only supports {' and '.join(ATTACK_ALGORITHMS)} checkpoints, got {algorithm}"
+            f"--attack only supports {' and '.join(DQN_ALGORITHMS)} checkpoints, got {algorithm}"
         )
     return checkpoint["n_agents"]
 
