@@ -60,6 +60,14 @@ from functools import partial
 
 from ..rendering import AsyncPolicyRenderer, PolicyPlayer, StepResult, Weights, create_renderer
 from copy import deepcopy
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ..vanilla_dqn import VanillaDQNTrainer
+
+from ..algorithms import Algorithm
+
+WEIGHTS_KEY: dict[str, str] = {Algorithm.WOCAR_DQN: "robust_q", Algorithm.DQN: "q"}  # checkpoint key of the acting network
 
 
 class Batch(NamedTuple):
@@ -418,9 +426,13 @@ class SARegularizer:
 
 
 def train_dqn(args: Namespace, console: Console) -> None:
-    with console.status("[bold green]Setting up WocaR-DQN..."):
+    algorithm: str = getattr(args, "update_function", Algorithm.WOCAR_DQN.value)
+    is_vanilla: bool = algorithm == Algorithm.DQN
+    label: str = "vanilla DQN" if is_vanilla else "WocaR-DQN"
+    log_prefix: str = "dqn" if is_vanilla else "woca"
+    with console.status(f"[bold green]Setting up {label}..."):
         if args.total_steps <= args.warmup:
-            raise ValueError(f"--total_steps ({args.total_steps}) must be >= --warmup ({args.warmup})")
+            raise ValueError(f"--total_steps ({args.total_steps}) must be > --warmup ({args.warmup})")
 
         device: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         np.random.seed(args.seed)
@@ -448,13 +460,21 @@ def train_dqn(args: Namespace, console: Console) -> None:
         n_actions: int = int(first_action_space.n)
         input_dim: int = obs_dim + n_agents
 
-        observation_bounds = (-1.0, 1.0)
-        if env_name == "simple_spread":
-            observation_bounds = (
-                float(first_observation_space.low.min()),
-                float(first_observation_space.high.max()),
-            )
-        trainer = _build_trainer(obs_dim, n_agents, n_actions, args, device, observation_bounds)
+        if is_vanilla:
+            from ..vanilla_dqn import build_vanilla_trainer  # lazy: vanilla_dqn imports this module
+
+            trainer = build_vanilla_trainer(obs_dim, n_agents, n_actions, args, device)
+            policy_weights = trainer.q_state_dict
+        else:
+            observation_bounds = (-1.0, 1.0)
+            if env_name == "simple_spread":
+                observation_bounds = (
+                    float(first_observation_space.low.min()),
+                    float(first_observation_space.high.max()),
+                )
+            trainer = _build_trainer(obs_dim, n_agents, n_actions, args, device, observation_bounds)
+            policy_weights = trainer.robust_q_state_dict
+
         buffer: ReplayBuffer = ReplayBuffer(args.buffer_size, input_dim, device)
         writer: SummaryWriter = SummaryWriter(f"{args.logdir}/{args.run_name}")
         renderer: AsyncPolicyRenderer | None = create_renderer(
@@ -474,9 +494,9 @@ def train_dqn(args: Namespace, console: Console) -> None:
         obs: np.ndarray = flatten_obs(env.reset(seed=args.seed)[0])
         episode_return: float = 0.0
 
-    with console.status(f"[bold green]Training WocaR-DQN (0/{args.total_steps})...") as training_status:
+    with console.status(f"[bold green]Training {label} (0/{args.total_steps})...") as training_status:
         for step in range(args.total_steps):
-            training_status.update(f"[bold green]Training WocaR-DQN ({step}/{args.total_steps})...")
+            training_status.update(f"[bold green]Training {label} ({step}/{args.total_steps})...")
             actor_obs: Tensor = _to_tensor(build_actor_obs(obs, n_agents), device)  # [n_agents, input_dim]
             actions: list[int] = _select_actions(trainer, actor_obs, _exploration_probability(step, args))
 
@@ -529,17 +549,17 @@ def train_dqn(args: Namespace, console: Console) -> None:
                 if step % 100 == 0:
                     for name, value in metrics._asdict().items():
                       if np.isfinite(value):
-                          writer.add_scalar(f"woca/{name}", value, step)
+                          writer.add_scalar(f"{log_prefix}/{name}", value, step)
 
             if renderer is not None:
-                renderer.publish_if_due(step, trainer.robust_q_state_dict)
+                renderer.publish_if_due(step, policy_weights)
 
-    with console.status("[bold green]Saving WocaR-DQN..."):
+    with console.status(f"[bold green]Saving {label}..."):
         if args.save:
             torch.save(
                 {
-                    "algorithm": "wocar_dqn",
-                    "robust_q": trainer.robust_q_state_dict(),
+                    "algorithm": str(algorithm),
+                    WEIGHTS_KEY[algorithm]: policy_weights(),
                     "n_agents": n_agents,
                     "obs_dim": obs_dim,
                     "n_actions": n_actions,
@@ -587,7 +607,7 @@ def _build_trainer(
     n_actions: int,
     args: Namespace,
     device: torch.device,
-    observation_bounds: tuple[float, float],
+    observation_bounds: tuple[float, float] = (-1.0, 1.0),
 ) -> WocaRDQNTrainer:
     input_dim: int = obs_dim + n_agents
     perturbation_scale: Tensor = torch.cat(
@@ -631,7 +651,7 @@ def _build_robust_q(input_dim: int, n_actions: int, hidden: int, device: torch.d
     )
 
 
-def _select_actions(trainer: WocaRDQNTrainer, actor_obs: Tensor, exploration_probability: float) -> list[int]:
+def _select_actions(trainer: WocaRDQNTrainer | VanillaDQNTrainer, actor_obs: Tensor, exploration_probability: float) -> list[int]:
     return [trainer.select_action(agent_obs, exploration_probability) for agent_obs in actor_obs]
 
 
@@ -681,7 +701,7 @@ class ReplayBuffer:
 
 
 class DqnPlayer(PolicyPlayer):
-    """Plays the greedy Q_r policy in a multi-agent team environment."""
+    """Plays the greedy policy (Q_r for WocaR-DQN, Q for vanilla DQN) in a multi-agent team environment."""
 
     def __init__(
         self,
@@ -806,5 +826,6 @@ def build_dqn_player(
         render=render,
         render_agents=render_agents,
     )
-    player.load_weights(checkpoint["robust_q"])
+    algorithm: str = checkpoint.get("algorithm", Algorithm.WOCAR_DQN.value)  
+    player.load_weights(checkpoint[WEIGHTS_KEY[algorithm]])
     return player
