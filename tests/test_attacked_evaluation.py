@@ -181,6 +181,7 @@ def test_short_run_is_reproducible_and_saved(checkpoint, tmp_path) -> None:
         "epsilons": [0.0, 0.3],
         "episodes": EPISODES,
         "seed": 0,
+        "episode_ending": None,
     }
     zero, attacked = report["results"]
     assert zero["episode_attacked_cars"] == attacked["episode_attacked_cars"]
@@ -191,6 +192,9 @@ def test_short_run_is_reproducible_and_saved(checkpoint, tmp_path) -> None:
         assert result["return_mean"] == pytest.approx(np.mean(result["episode_returns"]))
         assert result["return_std"] == pytest.approx(np.std(result["episode_returns"]))
         assert result["crash_rate"] == np.mean(result["episode_crashes"])
+        assert len(result["episode_crashed_fractions"]) == EPISODES
+        assert all(0.0 <= fraction <= 1.0 for fraction in result["episode_crashed_fractions"])
+        assert result["crashed_fraction"] == pytest.approx(np.mean(result["episode_crashed_fractions"]))
         assert 0.0 <= result["changed_action_rate"] <= 1.0
 
 
@@ -211,6 +215,8 @@ def test_results_are_logged_to_tensorboard(tmp_path) -> None:
         assert logged[f"{tag}/reward_mean"] == pytest.approx([result["return_mean"]])
         assert logged[f"{tag}/reward_std"] == pytest.approx([result["return_std"]])
         assert logged[f"{tag}/crash_rate"] == pytest.approx([result["crash_rate"]])
+        assert logged[f"{tag}/episode_crashed_fraction"] == pytest.approx(result["episode_crashed_fractions"])
+        assert logged[f"{tag}/crashed_fraction"] == pytest.approx([result["crashed_fraction"]])
         assert logged[f"{tag}/changed_action_rate"] == pytest.approx([result["changed_action_rate"]])
 
 
@@ -245,7 +251,15 @@ def test_no_attacked_cars_are_logged_as_clean(tmp_path) -> None:
     logged = _logged_scalars(tmp_path / "runs" / "attack_evaluation" / "run")
     assert set(logged) == {
         f"clean/{name}"
-        for name in ("episode_reward", "episode_crashed", "reward_mean", "reward_std", "crash_rate")
+        for name in (
+            "episode_reward",
+            "episode_crashed",
+            "episode_crashed_fraction",
+            "reward_mean",
+            "reward_std",
+            "crash_rate",
+            "crashed_fraction",
+        )
     }
 
 

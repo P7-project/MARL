@@ -61,6 +61,7 @@ def _builder_for(algorithm: str) -> Callable[[dict], PolicyPlayer]:
 class EpisodeResult(NamedTuple):
     episode_return: float
     crashed: bool
+    crashed_fraction: float  # share of the cars crashed at the end of the episode
     attacked_cars: list[int]
     attacked_decisions: int
     changed_decisions: int
@@ -94,6 +95,7 @@ def evaluate_attacked(args: Namespace) -> dict:
             "epsilons": epsilons,
             "episodes": args.eval_episodes,
             "seed": args.seed,
+            "episode_ending": checkpoint.get("episode_ending"),
         },
         "results": [],
     }
@@ -186,23 +188,29 @@ def _run_attacked_episode(
         result = player.step()
         episode_return += result.reward
         crashed = crashed or bool(result.crashed)
-    return EpisodeResult(episode_return, crashed, attacked_cars, *player.attack_counts)
+    crashed_fraction: float = result.crashed_fraction or 0.0
+    return EpisodeResult(
+        episode_return, crashed, crashed_fraction, attacked_cars, *player.attack_counts
+    )
 
 
 def _summarize(epsilon: float, episodes: list[EpisodeResult]) -> dict:
     """Averages over the episodes, plus the per-episode values."""
     returns: list[float] = [episode.episode_return for episode in episodes]
     crashes: list[bool] = [episode.crashed for episode in episodes]
+    crashed_fractions: list[float] = [episode.crashed_fraction for episode in episodes]
     attacked: int = sum(episode.attacked_decisions for episode in episodes)
     changed: int = sum(episode.changed_decisions for episode in episodes)
     return {
         "epsilon": epsilon,
         "return_mean": float(np.mean(returns)),
         "return_std": float(np.std(returns)),
-        "crash_rate": float(np.mean(crashes)),
+        "crash_rate": float(np.mean(crashes)),  # episodes with at least one crash
+        "crashed_fraction": float(np.mean(crashed_fractions)),  # mean share of crashed cars
         "changed_action_rate": changed / attacked if attacked > 0 else None,
         "episode_returns": returns,
         "episode_crashes": crashes,
+        "episode_crashed_fractions": crashed_fractions,
         "episode_attacked_cars": [episode.attacked_cars for episode in episodes],
     }
 
@@ -213,6 +221,7 @@ def _print_result(result: dict, attacked_agents: int, n_agents: int) -> None:
     print(
         f"attacked={attacked_agents}/{n_agents}, eps={result['epsilon']:g}: "
         f"return={result['return_mean']:.2f} +/- {result['return_std']:.2f}, "
-        f"crash_rate={result['crash_rate']:.3f}, changed_actions={changed_text}",
+        f"crash_rate={result['crash_rate']:.3f}, crashed_fraction={result['crashed_fraction']:.3f}, "
+        f"changed_actions={changed_text}",
         flush=True,
     )

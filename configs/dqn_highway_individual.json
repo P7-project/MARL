@@ -1,6 +1,7 @@
 {
   "update_function": "dqn",
   "dqn_env": "highway",
+  "episode_ending": "fleet",
   "agents": 3,
   "reward": "team",
   "team_weight": 0,

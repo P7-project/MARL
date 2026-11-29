@@ -52,8 +52,13 @@ import numpy as np
 from torch.utils.tensorboard import SummaryWriter
 
 from ..attacks.registry import ObservationAttack
-from ..env import any_vehicle_crashed, build_actor_obs, flatten_obs, make_env
-
+from ..env import (
+    any_vehicle_crashed,
+    build_actor_obs,
+    crashed_vehicle_fraction,
+    flatten_obs,
+    make_env,
+)
 from functools import partial
 
 from ..rendering import AsyncPolicyRenderer, PolicyPlayer, StepResult, Weights, create_renderer
@@ -438,11 +443,13 @@ def train_dqn(args: Namespace, console: Console) -> None:
 
         n_agents: int = args.agents
         env_name: str = getattr(args, "dqn_env", "highway")
+        episode_ending: str | None = getattr(args, "episode_ending", None)
         env = make_env(
             n_agents,
             name=env_name,
             reward_function=args.reward,
             team_weight=args.team_weight,
+            episode_ending=episode_ending,
         )
 
         observation_space = env.observation_space
@@ -480,11 +487,14 @@ def train_dqn(args: Namespace, console: Console) -> None:
                 env_name,
                 args.reward,
                 args.team_weight,
+                episode_ending=episode_ending,
             ),
         )
 
         obs: np.ndarray = flatten_obs(env.reset(seed=args.seed)[0])
         episode_return: float = 0.0
+        # Cars that have not terminated yet this episode; only they store transitions.
+        alive: np.ndarray = np.ones(n_agents, dtype=np.bool_)
 
     with console.status(f"[bold green]Training {label} (0/{args.total_steps})...") as training_status:
         for step in range(args.total_steps):
@@ -512,26 +522,23 @@ def train_dqn(args: Namespace, console: Console) -> None:
                     f"got {agent_terminated.size}"
                 )
 
-            episode_done: bool = bool(agent_terminated.all()) or bool(
-                np.asarray(truncated, dtype=np.bool_).any()
-            )
             next_obs = flatten_obs(next_obs)
             # Built before any reset, so it is the real next observation.
             next_actor_obs: Tensor = _to_tensor(build_actor_obs(next_obs, n_agents), device)
 
-            for agent in range(n_agents):
-                buffer.add(
-                    actor_obs[agent],
-                    actions[agent],
-                    float(agent_rewards[agent]),
-                    next_actor_obs[agent],
-                    float(agent_terminated[agent]),
-                )
-
-            episode_return += float(agent_rewards.mean())
+            # Mask from the start of the step: a car's own crash reward counts, later rewards do not.
+            episode_return += float((agent_rewards * alive).mean())
+            alive = _add_alive_transitions(
+                buffer, alive, actor_obs, actions, agent_rewards, next_actor_obs, agent_terminated
+            )
+            episode_done: bool = not alive.any() or bool(
+                np.asarray(truncated, dtype=np.bool_).any()
+            )
             if episode_done:
                 writer.add_scalar("episode/return", episode_return, step)
+                writer.add_scalar("episode/crashed_fraction", crashed_vehicle_fraction(env), step)
                 episode_return = 0.0
+                alive = np.ones(n_agents, dtype=np.bool_)
                 next_obs = flatten_obs(env.reset()[0])
             obs = next_obs
 
@@ -560,6 +567,8 @@ def train_dqn(args: Namespace, console: Console) -> None:
                     "args": _plain_args(args),
                     "reward_function": args.reward,
                     "team_weight": float(env.unwrapped.config["team_reward_weight"]),
+                    # Intersection has no key and always ends per car.
+                    "episode_ending": env.unwrapped.config.get("episode_ending", "per_car"),
                 },
                 args.save,
             )
@@ -634,6 +643,32 @@ def _select_actions(trainer: WocaRDQNTrainer | VanillaDQNTrainer, actor_obs: Ten
     return [trainer.select_action(agent_obs, exploration_probability) for agent_obs in actor_obs]
 
 
+def _add_alive_transitions(
+    buffer: ReplayBuffer,
+    alive: np.ndarray,
+    actor_obs: Tensor,
+    actions: list[int],
+    agent_rewards: np.ndarray,
+    next_actor_obs: Tensor,
+    agent_terminated: np.ndarray,
+) -> np.ndarray:
+    """Store one transition per car alive at the start of the step; return who is alive after it.
+
+    A car's terminal step is stored (terminated = 1); after that it stores nothing until
+    the next episode, although the env still needs an action for it.
+    """
+    for agent in range(len(alive)):
+        if alive[agent]:
+            buffer.add(
+                actor_obs[agent],
+                actions[agent],
+                float(agent_rewards[agent]),
+                next_actor_obs[agent],
+                float(agent_terminated[agent]),
+            )
+    return alive & ~agent_terminated
+
+
 def _exploration_probability(step: int, args: Namespace) -> float:
     """(mine) linear decay from 1.0 to explore_final over explore_steps."""
     progress: float = min(step / args.explore_steps, 1.0)
@@ -693,6 +728,7 @@ class DqnPlayer(PolicyPlayer):
         team_weight: float | None = None,
         render: bool = True,
         render_agents: int | None = None,
+        episode_ending: str | None = None,
     ) -> None:
         self._n_agents: int = n_agents
         self._obs_dim: int = obs_dim
@@ -705,12 +741,14 @@ class DqnPlayer(PolicyPlayer):
             reward_function=reward_function,
             team_weight=team_weight,
             render_agents=render_agents,
+            episode_ending=episode_ending,
         )
         self._policy: BoundedModule = _build_robust_q(
             obs_dim + n_agents, n_actions, hidden, self._device
         )
         self._policy.eval()
         self._obs: np.ndarray | None = None
+        self._alive: np.ndarray = np.ones(n_agents, dtype=np.bool_)  # cars not terminated this episode
         self._attack: ObservationAttack | None = None  # None means no attack
         self._attack_epsilon: float = 0.0
         self._attacked_mask: Tensor | None = None  # [n_agents], bool
@@ -735,6 +773,7 @@ class DqnPlayer(PolicyPlayer):
 
     def start_episode(self, seed: int | None = None) -> None:
         self._obs = flatten_obs(self._env.reset(seed=seed)[0])
+        self._alive = np.ones(self._n_agents, dtype=np.bool_)
         self._attacked_decisions = 0
         self._changed_decisions = 0
         if self._render and self._attacked_mask is not None:
@@ -748,12 +787,20 @@ class DqnPlayer(PolicyPlayer):
         if self._render:
             self._env.render()
         self._obs = flatten_obs(next_obs)
-        agent_terminated = np.asarray(terminated, dtype=np.bool_)
+        agent_rewards = np.broadcast_to(np.asarray(_reward, dtype=np.float32), self._alive.shape)
+        # Mask from the start of the step: a car's own crash reward counts, later rewards do not.
+        reward: float = float((agent_rewards * self._alive).mean())
+        agent_terminated = np.broadcast_to(np.asarray(terminated, dtype=np.bool_), self._alive.shape)
+        self._alive = self._alive & ~agent_terminated
         episode_truncated = np.asarray(truncated, dtype=np.bool_)
-        finished: bool = bool(agent_terminated.all()) or bool(episode_truncated.any())
-        reward: float = float(np.asarray(_reward, dtype=np.float32).mean())
+        finished: bool = not self._alive.any() or bool(episode_truncated.any())
         crashed: bool = any_vehicle_crashed(self._env)
-        return StepResult(finished=finished, reward=reward, crashed=crashed)
+        return StepResult(
+            finished=finished,
+            reward=reward,
+            crashed=crashed,
+            crashed_fraction=crashed_vehicle_fraction(self._env),
+        )
 
     def close(self) -> None:
         self._env.close()
@@ -804,6 +851,7 @@ def build_dqn_player(
         team_weight=checkpoint.get("team_weight"),
         render=render,
         render_agents=render_agents,
+        episode_ending=checkpoint.get("episode_ending"),
     )
     algorithm: str = checkpoint.get("algorithm", Algorithm.WOCAR_DQN.value)  
     player.load_weights(checkpoint[WEIGHTS_KEY[algorithm]])

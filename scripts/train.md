@@ -117,6 +117,7 @@ Defaults are placeholders, not paper values, unless the row says so.
 | Argument | Default | Meaning |
 |---|---|---|
 | `--dqn-env` | `highway` | Environment: `highway` or `intersection`. |
+| `--episode-ending` | None | How a highway episode ends. `fleet`: any crash ends it for every car. `per_car`: a crashed car stops on its own (it stays on the road as a stopped obstacle, and stores no more transitions or reward), and the episode ends when all cars are done or at the time limit. None gives fleet for highway; intersection always ends per car and rejects `fleet`. Saved in the checkpoint as `episode_ending`. |
 | `--hidden` | 64 | Width of `Q_v`, `Q_phi` and `Q_r`. |
 | `--regularizer-margin` | 1 | Margin `c` of the regularizer hinge (official `hinge_c`). |
 | `--tau` | 0.005 | Soft-update coefficient for the target `Q_v'`. |
@@ -144,7 +145,7 @@ With 3 agents, updates begin well before ε starts ramping.
 ## Outputs
 
 - Checkpoint at `--save`. `mappo` and `wocar_ppo` save actor and critic state dicts. `wocar_dqn` saves the `Q_r` state dict, which is the acting network; `dqn` saves its `Q` state dict under the key `q`.
-- TensorBoard logs in `<logdir>/<run-name>`: `episode/return`, losses, and for WocaR runs `woca/epsilon` and `woca/kappa_wst`. Vanilla DQN (`dqn`) logs its loss as `dqn/td_loss`.
+- TensorBoard logs in `<logdir>/<run-name>`: `episode/return`, `episode/crashed_fraction` (WocaR-DQN and DQN: share of the controlled cars crashed at the end of the episode), losses, and for WocaR runs `woca/epsilon` and `woca/kappa_wst`. Vanilla DQN (`dqn`) logs its loss as `dqn/td_loss`.
 
 ```bash
 uv run tensorboard --logdir runs

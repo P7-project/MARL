@@ -9,6 +9,7 @@ from config_argument_parser import ConfigArgumentParser
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from marl.env import EpisodeEnding
 from marl.rendering import add_render_arguments
 from marl.reward_funcs import REWARD_FUNCTIONS
 from marl.training.trainer import train
@@ -96,6 +97,15 @@ def build_parser() -> ConfigArgumentParser:
         choices=["highway", "intersection"],
         default="highway",
         help="Environment for WocaR-DQN",
+    )
+    parser.add_argument(
+        "--episode-ending",
+        choices=[ending.value for ending in EpisodeEnding],
+        default=None,
+        help=(
+            "How a highway episode ends: fleet = any crash ends it for every car (default), "
+            "per_car = each car stops on its own crash. Intersection always ends per car."
+        ),
     )
     parser.add_argument("--hidden", type=int, default=64)  # width of the three Q-networks
     parser.add_argument("--buffer-size", type=int, default=100_000)  # replay buffer capacity, in transitions (one per agent per env step)
