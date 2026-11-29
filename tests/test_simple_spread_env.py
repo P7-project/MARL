@@ -144,6 +144,27 @@ def test_train_cli_defaults_to_highway_and_keeps_the_old_env_flag() -> None:
     assert parser.parse(["--dqn-env", "intersection"]).env == "intersection"
 
 
+def test_train_main_finishes_after_mappo_trains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import scripts.train as train_script
+
+    trained: list[Namespace] = []
+    monkeypatch.setattr(train_script, "train", trained.append)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "train.py",
+            "--update-function", "mappo",
+            "--logdir", str(tmp_path / "runs"),
+            "--save", str(tmp_path / "mappo.pt"),
+        ],
+    )
+    train_script.main()  # used to raise NotImplementedError after training
+    assert len(trained) == 1
+
+
 def test_config_files_still_accept_the_old_dqn_env_key(tmp_path: Path) -> None:
     config = tmp_path / "old.json"
     config.write_text('{"update_function": "wocar_dqn", "dqn_env": "intersection"}')

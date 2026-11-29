@@ -38,6 +38,7 @@ def main() -> None:
         train_dqn(args, console)
     elif args.update_function == Algorithm.MAPPO:
         train(args)
+    else:
         raise NotImplementedError(f"Update function {args.update_function} is not implemented!")
 
 

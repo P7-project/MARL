@@ -6,7 +6,7 @@ A single entry point for evaluating a trained model, in windows or under an obse
 |---|---|---|---|---|
 | WocaR-DQN (`wocar_dqn`) | yes | yes | From the checkpoint | From the checkpoint |
 | Vanilla DQN (`dqn`) | yes | yes | From the checkpoint | From the checkpoint |
-| MAPPO (`mappo`) | yes | no | Always highway | From the checkpoint |
+| MAPPO (`mappo`) | yes | no | From the checkpoint (highway if it has none) | From the checkpoint |
 | WocaR-PPO (`wocar_ppo`) | no | no | - | - |
 
 WocaR-PPO checkpoints don't load: they are saved without the environment and network sizes needed to rebuild the policy. Checkpoints without an algorithm name are treated as MAPPO.
