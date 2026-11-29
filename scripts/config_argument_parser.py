@@ -1,7 +1,7 @@
 import argparse
 import json
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence
 
 NON_CONFIG_KEYS: frozenset[str] = frozenset({"help", "config"})
 
@@ -9,12 +9,16 @@ NON_CONFIG_KEYS: frozenset[str] = frozenset({"help", "config"})
 class ConfigArgumentParser:
     """Wrap an ArgumentParser so a JSON file passed with --config sets its defaults.
 
-    Keys in the file are argparse dest names (e.g. "kappa_reg"). Flags given on the
-    command line override values from the file.
+    Keys in the file are argparse dest names (e.g. "kappa_reg"). key_aliases maps older
+    key names to their dest (e.g. "dqn_env" -> "env"). Flags given on the command line
+    override values from the file.
     """
 
-    def __init__(self, parser: argparse.ArgumentParser) -> None:
+    def __init__(
+        self, parser: argparse.ArgumentParser, key_aliases: Mapping[str, str] | None = None
+    ) -> None:
         self._parser: argparse.ArgumentParser = parser
+        self._key_aliases: dict[str, str] = dict(key_aliases or {})
 
     def set_defaults(self, **defaults: Any) -> None:
         """Change defaults; a --config file and the command line still override them."""
@@ -34,7 +38,7 @@ class ConfigArgumentParser:
         return known.config
 
     def _apply_config(self, config_path: Path) -> None:
-        config: dict[str, Any] = self._load_config(config_path)
+        config: dict[str, Any] = self._resolve_aliases(self._load_config(config_path), config_path)
         self._validate_keys(config, config_path)
         self._validate_choices(config, config_path)
         self._validate_switches(config, config_path)
@@ -53,6 +57,19 @@ class ConfigArgumentParser:
         if not isinstance(config, dict):
             self._parser.error(f"config file {config_path} must contain a JSON object")
         return config
+
+    def _resolve_aliases(self, config: dict[str, Any], config_path: Path) -> dict[str, Any]:
+        resolved: dict[str, Any] = dict(config)
+        for alias, dest in self._key_aliases.items():
+            if alias not in resolved:
+                continue
+            if dest in resolved:
+                self._parser.error(
+                    f"config file {config_path} sets both {alias} and {dest}; "
+                    f"{alias} is an older name for {dest}, keep only {dest}"
+                )
+            resolved[dest] = resolved.pop(alias)
+        return resolved
 
     def _validate_keys(self, config: dict[str, Any], config_path: Path) -> None:
         valid_keys: set[str] = {action.dest for action in self._parser._actions} - NON_CONFIG_KEYS

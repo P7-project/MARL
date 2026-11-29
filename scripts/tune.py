@@ -6,6 +6,9 @@ learning settings together. The environment, reward, and training budget stay fi
     uv run scripts/tune.py --study-name wocar_highway_all_clean --tune-all \\
         --config configs/wocar_dqn_highway_indvidual.json --n-trials 30 --seeds 0 1 2
 
+For MPE2 Simple Spread, use configs/wocar_dqn_simple_spread_3agents_1M.json and a
+separate study name. --total-steps can override the config's training budget.
+
 Every completed trial saves a config. To train plain DQN with the winning WocaR
 trial's shared settings, pass that config to scripts/train.py and add
 --update-function dqn. Use the same fresh seeds for both methods.
@@ -203,9 +206,12 @@ def apply_shared_knobs(parser: argparse.ArgumentParser, args: Namespace, shared_
     the setup instead of from WocaR.
     """
     try:
-        vanilla: dict[str, Any] = json.loads(shared_from.read_text())
+        vanilla = json.loads(shared_from.read_text())
     except (OSError, json.JSONDecodeError) as error:
         parser.error(f"cannot read --shared-from {shared_from}: {error}")
+    if not isinstance(vanilla, dict):
+        parser.error(f"--shared-from {shared_from} must contain a JSON object")
+    vanilla = _normalize_training_settings(vanilla)
     if vanilla.get("update_function") != VANILLA:
         parser.error(f"--shared-from must be a vanilla DQN trial config, got update_function={vanilla.get('update_function')}")
     missing: list[str] = [name for name in SHARED_KNOBS if name not in vanilla]
@@ -282,7 +288,7 @@ def _check_same_setup(study: optuna.Study, options: Namespace) -> None:
     setup.update(LEGACY_ATTACK_OPTIONS)  # Preserve compatibility with existing clean studies.
     setup = json.loads(json.dumps(setup, default=str))  # the form the storage gives back
     options.setup = setup  # objective checks it again, see _check_setup_unchanged
-    stored: Any = study.user_attrs.get("setup")
+    stored = _stored_setup(study)
     if stored is None:
         if study.trials:
             raise SystemExit(f"study {options.study_name!r} has trials but no stored setup; use a new --study-name")
@@ -293,6 +299,22 @@ def _check_same_setup(study: optuna.Study, options: Namespace) -> None:
             f"study {options.study_name!r} was created with other options, so its trials are not comparable.\n"
             f"differences (stored -> chosen): {_differences(stored, setup)}\nUse a new --study-name."
         )
+
+
+def _normalize_training_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    """Read trial configs and study metadata written before Simple Spread support."""
+    settings = settings.copy()
+    if "dqn_env" in settings and "env" not in settings:
+        settings["env"] = settings.pop("dqn_env")
+    settings.setdefault("reward_scale", None)
+    return settings
+
+
+def _stored_setup(study: optuna.Study) -> dict[str, Any] | None:
+    stored = study.user_attrs.get("setup")
+    if stored is not None and "training" in stored:
+        stored = {**stored, "training": _normalize_training_settings(stored["training"])}
+    return stored
 
 
 def _differences(stored: dict[str, Any], chosen: dict[str, Any]) -> str:
@@ -377,7 +399,7 @@ def _check_setup_unchanged(study: optuna.Study, options: Namespace) -> None:
     Two workers starting a new study at the same time can both find no stored setup;
     the last write wins, and the worker that lost must not add trials.
     """
-    stored: Any = study.user_attrs.get("setup")
+    stored = _stored_setup(study)
     if stored != options.setup:
         raise SystemExit(
             f"another worker stored a different setup for study {options.study_name!r}; stopping. "

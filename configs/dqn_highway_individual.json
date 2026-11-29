@@ -1,6 +1,6 @@
 {
   "update_function": "dqn",
-  "dqn_env": "highway",
+  "env": "highway",
   "agents": 3,
   "reward": "team",
   "team_weight": 0,

@@ -12,6 +12,7 @@ ROOT: Path = Path(__file__).resolve().parents[1]
 CONFIG: str = str(ROOT / "configs" / "wocar_dqn_highway_team.json")
 VANILLA_CONFIG: str = str(ROOT / "configs" / "dqn_highway_individual.json")
 WOCAR_CONFIG: str = str(ROOT / "configs" / "wocar_dqn_highway_indvidual.json")  # same setup as VANILLA_CONFIG
+MPE_CONFIG: str = str(ROOT / "configs" / "wocar_dqn_simple_spread_3agents_1M.json")
 FIXED_PARAMS: dict = {"kappa_reg": 0.3, "dqn_kappa_wst_final": 0.7}
 VANILLA_PARAMS: dict = {"lr": 3e-4, "batch_size": 32, "hidden": 64, "tau": 0.01}
 
@@ -62,7 +63,7 @@ def test_trial_arguments_use_the_sampled_values_and_their_own_folders(tune, tmp_
     second: Namespace = tune.training_args_for(options, hyperparameters, trial_number=3, seed=1)
 
     assert {name: getattr(first, name) for name in FIXED_PARAMS} == FIXED_PARAMS
-    assert first.total_steps == 40 and first.dqn_env == "highway"  # config and flags still apply
+    assert first.total_steps == 40 and first.env == "highway"  # config and flags still apply
     assert (first.seed, second.seed) == (0, 1)
     assert first.run_name == "trial_0003_seed0" and second.run_name == "trial_0003_seed1"
     assert Path(first.save) == tmp_path / "study" / "trial_0003_seed0" / "model.pt"
@@ -75,12 +76,27 @@ def test_resuming_with_other_options_is_refused(tune, tmp_path) -> None:
         tune.create_study(_options(tune, tmp_path, "--total-steps", "80"))
 
 
-@pytest.mark.parametrize("search_flag", ["--tune-lr", "--tune-all"])
-def test_wocar_search_trains_and_scores_only_clean_evaluation(tune, tmp_path, search_flag) -> None:
+def test_studies_with_the_old_environment_key_can_resume(tune, tmp_path) -> None:
+    options = _options(tune, tmp_path)
+    study = tune.create_study(options)
+    training = options.setup["training"].copy()
+    training["dqn_env"] = training.pop("env")
+    del training["reward_scale"]
+    study.set_user_attr("setup", {**options.setup, "training": training})
+
+    reopened = tune.create_study(options)
+    tune._check_setup_unchanged(reopened, options)
+
+
+@pytest.mark.parametrize(
+    ("search_flag", "base_config", "env_name"),
+    [("--tune-lr", WOCAR_CONFIG, "highway"), ("--tune-all", MPE_CONFIG, "simple_spread")],
+)
+def test_wocar_search_trains_and_scores_only_clean_evaluation(tune, tmp_path, search_flag, base_config, env_name) -> None:
     command: list[str] = [
         sys.executable, str(ROOT / "scripts" / "tune.py"),
         "--study-name", "smoke", "--logdir", str(tmp_path), "--n-trials", "1", "--eval-episodes", "1",
-        "--config", WOCAR_CONFIG, search_flag, "--total-steps", "40", "--warmup", "20",
+        "--config", base_config, search_flag, "--total-steps", "40", "--warmup", "20",
     ]
     result = subprocess.run(command, capture_output=True, text=True, cwd=ROOT)
     assert result.returncode == 0, result.stderr
@@ -102,6 +118,7 @@ def test_wocar_search_trains_and_scores_only_clean_evaluation(tune, tmp_path, se
     assert "trial_0000_config.json" in result.stdout
     config_path = tmp_path / "smoke" / "trial_0000_config.json"
     config = json.loads(config_path.read_text())
+    assert config["env"] == env_name
     assert {name: config[name] for name in trial.params} == trial.params
     matched = tune.train_script.build_parser().parse(["--config", str(config_path), "--update-function", "dqn"])
     assert matched.update_function == "dqn"
@@ -111,6 +128,7 @@ def test_wocar_search_trains_and_scores_only_clean_evaluation(tune, tmp_path, se
     run: Path = tmp_path / "smoke" / "trial_0000_seed0"
     assert (run / "model.pt").is_file()
     report = json.loads((run / "attack_evaluation" / "clean" / "results.json").read_text())
+    assert report["settings"]["env"] == env_name
     assert report["settings"]["attacked_agents"] == 0
     assert report["results"][0]["episode_attacked_cars"] == [[]]
     assert not (run / "attack_evaluation" / "attacked").exists()
