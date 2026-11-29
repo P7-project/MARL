@@ -121,7 +121,7 @@ def build_parser() -> ConfigArgumentParser:
     parser.add_argument("--kappa-wst-start-fraction", type=float, default=1 / 3)  # paper: 0 for the first 2M of 6M steps
     parser.add_argument("--double-dqn", action="store_true")  # not in the algorithm; the original paper's D.1.2 says its baselines use it
 
-    return ConfigArgumentParser(parser)
+    return ConfigArgumentParser(parser, key_aliases={"dqn_env": "env"})  # older config key
 
 
 def reserve_run_folder(logdir: Path, run_name: str) -> str:

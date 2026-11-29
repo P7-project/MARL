@@ -30,14 +30,14 @@ Run commands from the repository root.
 ## Examples
 
 ```bash
-# MAPPO baseline on Simple Spread (defaults)
+# MAPPO baseline on highway (defaults)
 uv run scripts/train.py --update-function mappo
 
-# MAPPO on highway
-uv run scripts/train.py --update-function mappo --env highway
+# MAPPO on Simple Spread
+uv run scripts/train.py --update-function mappo --env simple_spread
 
 # WocaR-DQN on Simple Spread with 4 agents
-uv run scripts/train.py --update-function wocar_dqn --agents 4 \
+uv run scripts/train.py --update-function wocar_dqn --env simple_spread --agents 4 \
     --total-steps 200000 --warmup 5000 --save woca_dqn_spread.pt \
     --eps-final 0.01 --kappa-reg 0.01
 

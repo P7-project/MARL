@@ -144,6 +144,19 @@ def test_train_cli_defaults_to_highway_and_keeps_the_old_env_flag() -> None:
     assert parser.parse(["--dqn-env", "intersection"]).env == "intersection"
 
 
+def test_config_files_still_accept_the_old_dqn_env_key(tmp_path: Path) -> None:
+    config = tmp_path / "old.json"
+    config.write_text('{"update_function": "wocar_dqn", "dqn_env": "intersection"}')
+    assert build_parser().parse(["--config", str(config)]).env == "intersection"
+
+
+def test_config_files_reject_both_env_keys(tmp_path: Path) -> None:
+    config = tmp_path / "both.json"
+    config.write_text('{"dqn_env": "intersection", "env": "highway"}')
+    with pytest.raises(SystemExit):
+        build_parser().parse(["--config", str(config)])
+
+
 def test_mappo_rejects_the_dqn_only_intersection_env() -> None:
     args = build_parser().parse(["--env", "intersection"])
     with pytest.raises(ValueError, match="MAPPO supports"):
