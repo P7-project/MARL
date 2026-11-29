@@ -4,8 +4,8 @@ Three training modes share one entry point (`scripts/train.py`, selected with `-
 
 | Mode | Algorithm | Environment |
 |---|---|---|
-| `mappo` (default) | MAPPO | MPE2 Simple Spread (default) or highway, discrete actions |
-| `wocar_dqn` | WocaR-DQN | MPE2 Simple Spread (default), highway or intersection, discrete actions |
+| `mappo` (default) | MAPPO | highway (default) or MPE2 Simple Spread, discrete actions |
+| `wocar_dqn` | WocaR-DQN | highway (default), MPE2 Simple Spread or intersection, discrete actions |
 | `wocar_ppo` | WocaR-PPO | single-agent MuJoCo, continuous actions |
 
 `--env` selects the team environment (`simple_spread`, `highway`, `intersection`). Simple Spread uses `local_ratio=0`, so all agents share the landmark coverage reward. See [`scripts/train.md`](scripts/train.md#environments---env) for the reward and episode settings.
@@ -38,7 +38,7 @@ Other modes:
 
 ```bash
 uv run scripts/train.py --update-function wocar_dqn --total-steps 200000 --save woca_dqn.pt
-uv run scripts/train.py --update-function mappo --env highway --total-steps 200000 --save mappo_highway.pt
+uv run scripts/train.py --update-function mappo --env simple_spread --total-steps 200000 --save mappo_simple_spread.pt
 uv run scripts/train.py --update-function wocar_dqn --env intersection --agents 2 \
     --total-steps 200000 --save woca_dqn_intersection.pt
 uv run scripts/train.py --update-function wocar_ppo --env-id Hopper-v5 --total-steps 2000000 --save woca_ppo.pt

@@ -24,7 +24,7 @@ EPISODES: int = 2
 ENV_SIZES: dict[str, tuple[int, int]] = {
     "highway": (25, 5),
     "intersection": (105, 3),
-    "simple_spread": (30, 5),  # 5 agents: 4 + 2 * 5 landmarks + 4 * (5 - 1)
+    "simple_spread": (22, 5),  # 5 agents: 4 + 2 * 5 landmarks + 2 * (5 - 1) other agents
 }
 SCRIPT: Path = Path(__file__).resolve().parents[1] / "scripts" / "evaluate.py"
 

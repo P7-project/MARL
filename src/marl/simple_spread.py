@@ -10,6 +10,17 @@ from mpe2 import simple_spread_v3
 SIMPLE_SPREAD_LOCAL_RATIO: float = 0.0
 SIMPLE_SPREAD_MAX_CYCLES: int = 25  # MPE2 default episode length
 
+
+def simple_spread_obs_dim(n_agents: int) -> int:
+    """Features kept per agent: own velocity and position, landmarks, other agents.
+
+    MPE2 appends the other agents' communication state (2 per other agent). Simple
+    Spread agents are silent, so it is always zero and is dropped: a policy could never
+    learn from it, but an attack could still push on it.
+    """
+    return 2 + 2 + 2 * n_agents + 2 * (n_agents - 1)
+
+
 TeamObs = tuple[np.ndarray, ...]  # one (obs_dim,) array per agent, in agent order
 TeamAction = tuple[int, ...]  # one discrete action per agent, in agent order
 
@@ -18,6 +29,7 @@ class SimpleSpreadEnv(gym.Env[TeamObs, TeamAction]):
     """MPE2 simple_spread_v3 as a team Gymnasium env.
 
     Observations and actions are tuples in the fixed order agent_0 ... agent_{N-1}.
+    Observations leave out MPE2's always-zero communication features.
     The reward is the shared global reward, returned once per step rather than once per
     agent. Termination and truncation stay separate, so time limits can be bootstrapped.
     """
@@ -39,8 +51,9 @@ class SimpleSpreadEnv(gym.Env[TeamObs, TeamAction]):
             render_mode=render_mode,
         )
         self._agent_names: list[str] = list(self._env.possible_agents)
+        self._obs_dim: int = simple_spread_obs_dim(n_agents)
         self.observation_space = spaces.Tuple(
-            [self._env.observation_space(name) for name in self._agent_names]
+            [self._kept_space(self._env.observation_space(name)) for name in self._agent_names]
         )
         self.action_space = spaces.Tuple(
             [self._env.action_space(name) for name in self._agent_names]
@@ -81,7 +94,15 @@ class SimpleSpreadEnv(gym.Env[TeamObs, TeamAction]):
         """Close the MPE2 env and its window."""
         self._env.close()
 
+    def _kept_space(self, space: spaces.Space) -> spaces.Box:
+        assert isinstance(space, spaces.Box)
+        return spaces.Box(
+            low=space.low[: self._obs_dim],
+            high=space.high[: self._obs_dim],
+            dtype=space.dtype,  # type: ignore[arg-type]
+        )
+
     def _ordered_obs(self, observations: dict[str, np.ndarray]) -> TeamObs:
         # MPE2's parallel step observes before dropping truncated agents, so the final
         # observation is present; a missing agent raises KeyError instead of being skipped.
-        return tuple(observations[name] for name in self._agent_names)
+        return tuple(observations[name][: self._obs_dim] for name in self._agent_names)

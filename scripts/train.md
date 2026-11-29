@@ -4,24 +4,26 @@ One entry point, four training modes selected by `--update-function`.
 
 | Value | Algorithm | Trainer | Environment |
 |---|---|---|---|
-| `mappo` | MAPPO baseline | `train` | `--env`: Simple Spread (default) or highway, discrete actions |
+| `mappo` | MAPPO baseline | `train` | `--env`: highway (default) or Simple Spread, discrete actions |
 | `wocar_ppo` | WocaR-PPO (Algorithm 1) | `train_ppo` | single-agent Mujoco, continuous actions |
-| `wocar_dqn` | WocaR-DQN (Algorithm 2) | `train_dqn` | `--env`: Simple Spread (default), highway or intersection, discrete actions |
-| `dqn` | Vanilla MARL DQN baseline (WocaR-DQN without WocaR) | `train_dqn` | `--env`: Simple Spread (default), highway or intersection, discrete actions |
+| `wocar_dqn` | WocaR-DQN (Algorithm 2) | `train_dqn` | `--env`: highway (default), Simple Spread or intersection, discrete actions |
+| `dqn` | Vanilla MARL DQN baseline (WocaR-DQN without WocaR) | `train_dqn` | `--env`: highway (default), Simple Spread or intersection, discrete actions |
 
 ## Environments (`--env`)
 
 | Value | Environment | Modes |
 |---|---|---|
-| `simple_spread` (default) | MPE2 [`simple_spread_v3`](https://mpe2.farama.org/main/environments/simple_spread/): `--agents` agents cover as many landmarks | `mappo`, `wocar_dqn`, `dqn` |
-| `highway` | `TeamHighwayEnv`, the previous default | `mappo`, `wocar_dqn`, `dqn` |
+| `simple_spread` | MPE2 [`simple_spread_v3`](https://mpe2.farama.org/main/environments/simple_spread/): `--agents` agents cover as many landmarks | `mappo`, `wocar_dqn`, `dqn` |
+| `highway` (default) | `TeamHighwayEnv` | `mappo`, `wocar_dqn`, `dqn` |
 | `intersection` | highway-env `intersection-multi-agent-v2` | `wocar_dqn`, `dqn` |
 
 `--dqn-env` is an older name for `--env` and still works.
 
-Simple Spread runs with `local_ratio=0`, discrete actions and the MPE2 default of 25 steps per episode. Every agent receives the same global reward (minus the sum over landmarks of the closest agent's distance), and the trainers count it once per step. The local collision penalty (-1 per collision) is weighted by `local_ratio`, so this setting omits it. The trainers bootstrap from the final observation when the time limit truncates an episode. WocaR-DQN uses Simple Spread's unbounded observation range, so `--eps-final` is in the environment's native observation units.
+Simple Spread runs with `local_ratio=0`, discrete actions and the MPE2 default of 25 steps per episode. Each agent observes its own velocity and position and the relative positions of the landmarks and the other agents (`4 + 2N + 2(N-1)` features). MPE2 also appends the other agents' communication state, but Simple Spread agents are silent, so it is always zero and is left out: a policy can never learn from it, while an attack could still push on it. Every agent receives the same global reward (minus the sum over landmarks of the closest agent's distance), and the trainers count it once per step. The local collision penalty (-1 per collision) is weighted by `local_ratio`, so this setting omits it. The trainers bootstrap from the final observation when the time limit truncates an episode. WocaR-DQN uses Simple Spread's unbounded observation range, so `--eps-final` is in the environment's native observation units.
 
-Checkpoints record their environment. Older checkpoints without it play back on highway.
+The DQN modes (`wocar_dqn`, `dqn`) learn from Simple Spread rewards scaled by `--reward-scale` (default 0.1). The raw reward is about -2 per step; with `gamma = 0.99` the Q targets approach -200, the Tanh Q-networks saturate and the policy collapses to a single action. Scaling keeps the learning rewards of order 1, like highway's [0, 1] rewards and WocaR-RL's reward clipping on Atari. Logged and evaluated returns stay unscaled. MAPPO learns from the raw rewards.
+
+Checkpoints record their environment. Older checkpoints without it play back on highway. Simple Spread checkpoints trained before the communication features were dropped no longer load, since their input size differs.
 
 Run commands from the repository root.
 
@@ -77,7 +79,7 @@ An argument a mode does not read is accepted and ignored.
 |---|---|---|
 | `--update-function` | `mappo` | Selects the mode: `mappo`, `wocar_ppo`, `wocar_dqn`, `dqn`. |
 | `--agents` | 3 | Number of agents (Simple Spread agents and landmarks, or controlled vehicles). Ignored by `wocar_ppo`. |
-| `--env` | `simple_spread` | Team environment for `mappo`, `wocar_dqn` and `dqn`; see [Environments](#environments---env). Ignored by `wocar_ppo`. |
+| `--env` | `highway` | Team environment for `mappo`, `wocar_dqn` and `dqn`; see [Environments](#environments---env). Ignored by `wocar_ppo`. |
 | `--reward` | `team` | Reward function for the driving environments (Simple Spread always uses its shared reward): `mean` gives every vehicle the team mean, `team` mixes each vehicle's own reward with its teammates' mean. Comes from `REWARD_FUNCTIONS` in `src/marl/reward_funcs.py`. Ignored by `wocar_ppo`. |
 | `--team-weight` | per environment | Weight `lambda_env` of the teammates' mean reward; must be in `[0, 1]`. Defaults: `0.25` for highway, `0.1` for intersection. Only used by `--reward team`. Ignored by `wocar_ppo`. |
 | `--total-steps` | 200000 | Total environment steps. |
@@ -140,6 +142,7 @@ Defaults are placeholders, not paper values, unless the row says so.
 | Argument | Default | Meaning |
 |---|---|---|
 | `--hidden` | 64 | Width of `Q_v`, `Q_phi` and `Q_r`. |
+| `--reward-scale` | per environment | Factor on the rewards the DQN modes learn from; must be positive. Defaults: 0.1 for Simple Spread, 1 otherwise. Logged and evaluated returns stay unscaled. Also read by `dqn`. |
 | `--regularizer-margin` | 1 | Margin `c` of the regularizer hinge (official `hinge_c`). |
 | `--tau` | 0.005 | Soft-update coefficient for the target `Q_v'`. |
 | `--dqn-kappa-wst-final` | 0.5 | Final value of `kappa_wst`, the weight of `Q_phi` in the `Q_r` target. Paper value. |

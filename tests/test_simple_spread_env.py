@@ -15,7 +15,11 @@ from rich.console import Console
 from src.marl.env import any_vehicle_crashed, build_actor_obs, flatten_obs, make_env
 from src.marl.models import Actor
 from src.marl.rendering import PolicyPlayer, StepResult
-from src.marl.simple_spread import SIMPLE_SPREAD_MAX_CYCLES, SimpleSpreadEnv
+from src.marl.simple_spread import (
+    SIMPLE_SPREAD_MAX_CYCLES,
+    SimpleSpreadEnv,
+    simple_spread_obs_dim,
+)
 from src.marl.training import evaluator, trainer
 from src.marl.woca_r_rl import dqn
 
@@ -32,6 +36,7 @@ gym.registry.update(_registered_envs)
 N_AGENTS: int = 4
 N_ACTIONS: int = 5  # no_action, left, right, down, up
 SEED: int = 3
+OBS_DIM: int = simple_spread_obs_dim(N_AGENTS)  # MPE2's obs without the communication features
 
 
 def _reference_env(n_agents: int) -> ParallelEnv[str, np.ndarray, int]:
@@ -59,6 +64,7 @@ def test_make_env_builds_simple_spread_with_one_space_per_agent() -> None:
         obs, _info = env.reset(seed=SEED)
         assert len(obs) == N_AGENTS
         for agent_obs, space in zip(obs, env.observation_space.spaces):
+            assert space.shape == (OBS_DIM,)
             assert agent_obs.shape == space.shape
         assert any_vehicle_crashed(env) is None
     finally:
@@ -73,7 +79,7 @@ def test_step_matches_mpe2_in_agent_order_and_counts_the_shared_reward_once() ->
         reference_obs, _ = reference.reset(seed=SEED)
         names = [f"agent_{index}" for index in range(N_AGENTS)]
         for agent_obs, name in zip(obs, names):
-            np.testing.assert_array_equal(agent_obs, reference_obs[name])
+            np.testing.assert_array_equal(agent_obs, reference_obs[name][:OBS_DIM])
 
         for step in range(3):
             actions = _actions(step, N_AGENTS)
@@ -81,7 +87,7 @@ def test_step_matches_mpe2_in_agent_order_and_counts_the_shared_reward_once() ->
             reference_obs, rewards, _, _, _ = reference.step(dict(zip(names, actions)))
 
             for agent_obs, name in zip(obs, names):
-                np.testing.assert_array_equal(agent_obs, reference_obs[name])
+                np.testing.assert_array_equal(agent_obs, reference_obs[name][:OBS_DIM])
             # local_ratio=0: every agent gets the same global reward, reported once.
             assert len({rewards[name] for name in names}) == 1
             assert reward == pytest.approx(rewards["agent_0"])
@@ -90,6 +96,21 @@ def test_step_matches_mpe2_in_agent_order_and_counts_the_shared_reward_once() ->
             assert not truncated
     finally:
         env.close()
+        reference.close()
+
+
+def test_the_dropped_communication_features_are_always_zero_in_mpe2() -> None:
+    reference = _reference_env(N_AGENTS)
+    try:
+        names = [f"agent_{index}" for index in range(N_AGENTS)]
+        reference_obs, _ = reference.reset(seed=SEED)
+        dropped: list[np.ndarray] = [reference_obs[name][OBS_DIM:] for name in names]
+        for step in range(SIMPLE_SPREAD_MAX_CYCLES):
+            reference_obs, _, _, _, _ = reference.step(dict(zip(names, _actions(step, N_AGENTS))))
+            dropped.extend(reference_obs[name][OBS_DIM:] for name in names)
+        assert all(tail.shape == (2 * (N_AGENTS - 1),) for tail in dropped)
+        assert not np.any(np.concatenate(dropped))
+    finally:
         reference.close()
 
 
@@ -109,15 +130,16 @@ def test_time_limit_truncates_without_terminating_and_keeps_the_final_obs() -> N
 
         assert len(obs) == N_AGENTS
         for agent_obs, name in zip(obs, names):
-            np.testing.assert_array_equal(agent_obs, reference_obs[name])
+            np.testing.assert_array_equal(agent_obs, reference_obs[name][:OBS_DIM])
     finally:
         env.close()
         reference.close()
 
 
-def test_train_cli_defaults_to_simple_spread_and_keeps_the_old_env_flag() -> None:
+def test_train_cli_defaults_to_highway_and_keeps_the_old_env_flag() -> None:
     parser = build_parser()
-    assert parser.parse([]).env == "simple_spread"
+    assert parser.parse([]).env == "highway"
+    assert parser.parse(["--env", "simple_spread"]).env == "simple_spread"
     assert parser.parse(["--env", "highway"]).env == "highway"
     assert parser.parse(["--dqn-env", "intersection"]).env == "intersection"
 
@@ -223,6 +245,7 @@ def test_simple_spread_checkpoint_trains_and_plays_back(
     args: Namespace = build_parser().parse(
         [
             "--update-function", update_function,
+            "--env", "simple_spread",
             "--agents", str(N_AGENTS),
             "--total-steps", "50",
             "--save", str(checkpoint_path),
@@ -275,3 +298,62 @@ def _assert_zero_radius_bounds(training: dqn.WocaRDQNTrainer) -> None:
         torch.testing.assert_close(bounds.upper, clean_q)
     finally:
         env.close()
+
+
+@pytest.mark.parametrize(
+    ("env_name", "requested", "expected"),
+    [("simple_spread", None, 0.1), ("highway", None, 1.0), ("simple_spread", 0.5, 0.5)],
+)
+def test_reward_scale_defaults_per_env(env_name: str, requested: float | None, expected: float) -> None:
+    assert dqn._reward_scale(env_name, requested) == expected
+
+
+@pytest.mark.parametrize("requested", [0.0, -0.1])
+def test_reward_scale_must_be_positive(requested: float) -> None:
+    with pytest.raises(ValueError, match="--reward-scale"):
+        dqn._reward_scale("simple_spread", requested)
+
+
+@pytest.mark.parametrize("update_function", ["wocar_dqn", "dqn"])
+def test_dqn_modes_learn_from_scaled_simple_spread_rewards(
+    update_function: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored: list[float] = []
+    add = dqn.ReplayBuffer.add
+
+    def record(self, obs, action, reward, next_obs, done) -> None:
+        stored.append(reward)
+        add(self, obs, action, reward, next_obs, done)
+
+    env_rewards: list[float] = []
+    step = SimpleSpreadEnv.step
+
+    def record_step(self, action):
+        transition = step(self, action)
+        env_rewards.append(transition[1])
+        return transition
+
+    monkeypatch.setattr(dqn.ReplayBuffer, "add", record)
+    monkeypatch.setattr(SimpleSpreadEnv, "step", record_step)
+    checkpoint_path = tmp_path / "model.pt"
+    args: Namespace = build_parser().parse(
+        [
+            "--update-function", update_function,
+            "--env", "simple_spread",
+            "--agents", str(N_AGENTS),
+            "--total-steps", "30",
+            "--warmup", "20",
+            "--batch-size", "8",
+            "--save", str(checkpoint_path),
+            "--logdir", str(tmp_path / "runs"),
+            "--run-name", update_function,
+        ]
+    )
+    dqn.train_dqn(args, Console(quiet=True))
+
+    expected = [0.1 * reward for reward in env_rewards for _agent in range(N_AGENTS)]
+    assert stored == pytest.approx(expected)
+    checkpoint = torch.load(checkpoint_path, map_location="cpu")
+    assert checkpoint["args"]["reward_scale"] == 0.1
+    assert checkpoint["obs_dim"] == OBS_DIM
+

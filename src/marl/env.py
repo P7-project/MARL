@@ -14,7 +14,7 @@ from .reward_funcs import get_reward_function
 from .simple_spread import SimpleSpreadEnv
 
 ENV_NAMES: tuple[str, ...] = ("simple_spread", "highway", "intersection")
-DEFAULT_ENV_NAME: str = "simple_spread"  # CLI default
+DEFAULT_ENV_NAME: str = "highway"  # CLI default; simple_spread is opt-in with --env
 LEGACY_ENV_NAME: str = "highway"  # for checkpoints saved before the env was recorded
 
 # A highway episode ends as soon as any controlled vehicle crashes, so a

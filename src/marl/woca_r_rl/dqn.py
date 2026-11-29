@@ -68,6 +68,12 @@ if TYPE_CHECKING:
 
 from ..algorithms import Algorithm
 
+# Simple Spread's rewards are about -2 per step. Unscaled, gamma = 0.99 pushes the Q
+# targets towards -200, the Tanh units saturate and the policy collapses to one action.
+# Scaling keeps the rewards of order 1, as highway's [0, 1] rewards and WocaR-RL's
+# reward clipping do.
+DEFAULT_REWARD_SCALES: dict[str, float] = {"simple_spread": 0.1}
+
 WEIGHTS_KEY: dict[str, str] = {Algorithm.WOCAR_DQN: "robust_q", Algorithm.DQN: "q"}  # checkpoint key of the acting network
 
 
@@ -441,6 +447,7 @@ def train_dqn(args: Namespace, console: Console) -> None:
 
         n_agents: int = args.agents
         env_name: str = getattr(args, "env", getattr(args, "dqn_env", LEGACY_ENV_NAME))
+        args.reward_scale = _reward_scale(env_name, getattr(args, "reward_scale", None))
         env = make_env(
             n_agents,
             name=env_name,
@@ -533,12 +540,12 @@ def train_dqn(args: Namespace, console: Console) -> None:
                 buffer.add(
                     actor_obs[agent],
                     actions[agent],
-                    float(agent_rewards[agent]),
+                    float(agent_rewards[agent]) * args.reward_scale,
                     next_actor_obs[agent],
                     float(agent_terminated[agent]),
                 )
 
-            episode_return += float(agent_rewards.mean())
+            episode_return += float(agent_rewards.mean())  # unscaled, as in evaluation
             if episode_done:
                 writer.add_scalar("episode/return", episode_return, step)
                 episode_return = 0.0
@@ -579,6 +586,14 @@ def train_dqn(args: Namespace, console: Console) -> None:
             renderer.close()
         writer.close()
         env.close()
+
+
+def _reward_scale(env_name: str, requested: float | None) -> float:
+    """The requested reward scale, or the environment's default."""
+    scale: float = DEFAULT_REWARD_SCALES.get(env_name, 1.0) if requested is None else requested
+    if not scale > 0.0:
+        raise ValueError(f"--reward-scale must be positive, got {scale}")
+    return scale
 
 
 def _observation_bounds(env_name: str, observation_space: spaces.Box) -> tuple[float, float]:

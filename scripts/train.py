@@ -100,6 +100,15 @@ def build_parser() -> ConfigArgumentParser:
 
     # WocaR-DQN only (read by train_dqn)
     parser.add_argument("--regularizer-margin", type=float, default=1)
+    parser.add_argument(
+        "--reward-scale",
+        type=float,
+        default=None,
+        help=(
+            "Factor on the rewards the DQN modes learn from; logged and evaluated returns "
+            "stay unscaled (default: 0.1 for simple_spread, 1 otherwise)"
+        ),
+    )
     parser.add_argument("--hidden", type=int, default=64)  # width of the three Q-networks
     parser.add_argument("--buffer-size", type=int, default=100_000)  # replay buffer capacity, in transitions (one per agent per env step)
     parser.add_argument("--warmup", type=int, default=5_000)  # transitions in the buffer before updates start; also when eps_t starts ramping
