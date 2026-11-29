@@ -1,0 +1,12 @@
+{
+  "update_function": "dqn",
+  "env": "simple_spread",
+  "agents": 3,
+  "total_steps": 500000,
+  "gamma": 0.95,
+  "reward_scale": 0.1,
+  "double_dqn": false,
+  "buffer_size": 100000,
+  "explore_steps": 50000,
+  "explore_final": 0.05
+}

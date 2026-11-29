@@ -101,6 +101,8 @@ def build_parser() -> ConfigArgumentParser:
 
     # WocaR-DQN only (read by train_dqn)
     parser.add_argument("--regularizer-margin", type=float, default=1)
+    parser.add_argument("--eps-schedule-start", type=int, default=None)  # env step where the eps_t ramp starts (default: --warmup)
+    parser.add_argument("--eps-schedule-length", type=int, default=None)  # env steps the eps_t ramp lasts (default: until --total-steps)
     parser.add_argument(
         "--reward-scale",
         type=float,

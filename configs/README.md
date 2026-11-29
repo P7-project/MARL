@@ -91,6 +91,8 @@ Defaults are the `build_parser` defaults (see also `scripts/train.md`).
 | `env` | Team environment (`dqn_env` is an older name). | `simple_spread`, `highway`, `intersection` (intersection: wocar_dqn, dqn only) | `highway` | mappo, wocar_dqn, dqn |
 | `lr` | Learning rate. WocaR-DQN: `Q_v`, `Q_phi` and `Q_r`; vanilla DQN: its one Q-network. | float | 1e-4 | wocar_dqn, dqn |
 | `regularizer_margin` | Margin of the regularizer hinge (official `hinge_c`). | float | 1 | wocar_dqn |
+| `eps_schedule_start` | Env step where the attack-radius ramp ε_t starts. | int or `null` | `null` (= `warmup`) | wocar_dqn |
+| `eps_schedule_length` | Env steps the ε_t ramp lasts; ε_t then stays at `eps_final`. | int or `null` | `null` (until `total_steps`) | wocar_dqn |
 | `reward_scale` | Factor on the rewards the DQN modes learn from; logged and evaluated returns stay unscaled. | float > 0 or `null` | `null` (0.1 for simple_spread, 1 otherwise) | wocar_dqn, dqn |
 | `hidden` | Width of the Q-networks. WocaR-DQN: `Q_v`, `Q_phi` and `Q_r`; vanilla DQN: its one Q-network and its target. | int | 64 | wocar_dqn, dqn |
 | `tau` | Soft-update coefficient for the target network `Q_v'`. | float | 0.005 | wocar_dqn, dqn |
@@ -102,3 +104,21 @@ Defaults are the `build_parser` defaults (see also `scripts/train.md`).
 | `batch_size` | Minibatch size per update. | int | 64 | wocar_dqn, dqn |
 | `explore_steps` | Env steps over which the exploration probability decays. | int | 50000 | wocar_dqn, dqn |
 | `explore_final` | Final epsilon-greedy exploration probability (not the attack radius). | float | 0.05 | wocar_dqn, dqn |
+
+## Simple Spread (`*_simple_spread_<N>agents_500k.json`)
+
+One file per mode (`dqn`, `wocar_dqn`, `mappo`) for 2 and 3 agents, 500k env steps.
+The algorithm follows WocaR-RL's paper (Algorithm 2). Its hyperparameters were set for Atari,
+so the values below are chosen for Simple Spread instead.
+
+| Key | Value | Why |
+|---|---|---|
+| `gamma` | 0.95 | Episodes are 25 steps. With 0.99 the DQN policies peaked and then decayed in test runs; 0.95 kept improving. Also set for `mappo` so all modes share it. |
+| `reward_scale` | 0.1 | Simple Spread gives about -1.5 per step; unscaled, the Q-networks collapse to one action. |
+| `double_dqn` | `false` | Algorithm 2's plain target `r + gamma * max_a' Q_v'(s', a')`. |
+| `buffer_size`, `explore_steps`, `explore_final` | 100000, 50000, 0.05 | Defaults; with `gamma` 0.95 they reached about -18.5 greedy return at 150k steps in a test run. |
+| `eps_schedule_start` | 50000 | The attack radius starts growing when exploration has decayed, so the regularizer does not act on near-random behaviour. It then ramps to `eps_final` at `total_steps`. |
+| `kappa_reg` | 0.01 | The old default 0.1 came from the PPO setting and is untested here; 0.01 is a guess and the first value to tune. |
+| `dqn_kappa_wst_final`, `kappa_wst_start_fraction` | 0.5, 1/3 | The paper's κ_wst schedule as a fraction of training: 0 for the first third, then rising exponentially to 0.5. |
+
+For a different seed, override on the command line, e.g. `--seed 1`. For a short test run of a `wocar_dqn` file, also move the radius ramp inside the run: `--total-steps 3000 --warmup 300 --eps-schedule-start 500`.

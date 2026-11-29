@@ -144,6 +144,8 @@ Defaults are placeholders, not paper values, unless the row says so.
 | `--hidden` | 64 | Width of `Q_v`, `Q_phi` and `Q_r`. |
 | `--reward-scale` | per environment | Factor on the rewards the DQN modes learn from; must be positive. Defaults: 0.1 for Simple Spread, 1 otherwise. Logged and evaluated returns stay unscaled. Also read by `dqn`. |
 | `--regularizer-margin` | 1 | Margin `c` of the regularizer hinge (official `hinge_c`). |
+| `--eps-schedule-start` | `--warmup` | Env step where the ε_t ramp starts. |
+| `--eps-schedule-length` | until `--total-steps` | Env steps the ε_t ramp lasts. |
 | `--tau` | 0.005 | Soft-update coefficient for the target `Q_v'`. |
 | `--dqn-kappa-wst-final` | 0.5 | Final value of `kappa_wst`, the weight of `Q_phi` in the `Q_r` target. Paper value. |
 | `--kappa-wst-start-fraction` | 1/3 | Fraction of `--total-steps` before the `kappa_wst` ramp starts. Paper: 0 for the first 2M of 6M steps. |

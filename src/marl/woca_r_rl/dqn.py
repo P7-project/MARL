@@ -647,11 +647,7 @@ def _build_trainer(
         discount_factor=args.gamma,
         target_update_coefficient=args.tau,
         learning_rate=args.lr,
-        epsilon_schedule=RampSchedule(
-            start_step=args.warmup,
-            ramp_steps=args.total_steps - args.warmup,
-            final_value=args.eps_final,
-        ),
+        epsilon_schedule=_epsilon_schedule(args),
         kappa_wst_schedule=RampSchedule(
             start_step=kappa_start,
             ramp_steps=args.total_steps - kappa_start,
@@ -666,6 +662,24 @@ def _build_trainer(
         perturbation_scale=perturbation_scale,
     )
     return WocaRDQNTrainer(vanilla_q, robust_q, worst_attack_q, config)
+
+def _epsilon_schedule(args: Namespace) -> RampSchedule:
+    """Linear ramp of the attack radius eps_t from 0 to --eps-final.
+
+    Starts at --eps-schedule-start (default: --warmup) and lasts --eps-schedule-length
+    env steps (default: until --total-steps).
+    """
+    start: int | None = getattr(args, "eps_schedule_start", None)
+    start = args.warmup if start is None else start
+    length: int | None = getattr(args, "eps_schedule_length", None)
+    length = args.total_steps - start if length is None else length
+    if length <= 0:
+        raise ValueError(
+            f"the eps_t ramp must have positive length, got start {start} and length {length} "
+            f"for --total-steps {args.total_steps}"
+        )
+    return RampSchedule(start_step=start, ramp_steps=length, final_value=args.eps_final)
+
 
 def _build_robust_q(input_dim: int, n_actions: int, hidden: int, device: torch.device) -> BoundedModule:
     return BoundedModule(

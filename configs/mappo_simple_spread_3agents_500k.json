@@ -1,0 +1,7 @@
+{
+  "update_function": "mappo",
+  "env": "simple_spread",
+  "agents": 3,
+  "total_steps": 500000,
+  "gamma": 0.95
+}
