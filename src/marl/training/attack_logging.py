@@ -60,12 +60,15 @@ def _log_episodes(writer: SummaryWriter, tag: str, result: dict) -> None:
     for episode, reward in enumerate(result["episode_returns"]):
         writer.add_scalar(f"{tag}/episode_reward", reward, episode)
     for episode, crashed in enumerate(result["episode_crashes"]):
+        if crashed is None:  # envs without vehicles (MPE2)
+            continue
         writer.add_scalar(f"{tag}/episode_crashed", float(crashed), episode)
 
 
 def _log_averages(writer: SummaryWriter, tag: str, result: dict) -> None:
     writer.add_scalar(f"{tag}/reward_mean", result["return_mean"], 0)
     writer.add_scalar(f"{tag}/reward_std", result["return_std"], 0)
-    writer.add_scalar(f"{tag}/crash_rate", result["crash_rate"], 0)
+    if result["crash_rate"] is not None:
+        writer.add_scalar(f"{tag}/crash_rate", result["crash_rate"], 0)
     if result["changed_action_rate"] is not None:
         writer.add_scalar(f"{tag}/changed_action_rate", result["changed_action_rate"], 0)
