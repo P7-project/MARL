@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import exp
-from typing import Any, Literal, NamedTuple, Optional
+from typing import Any, Callable, Literal, NamedTuple, Optional
 
 from gymnasium import spaces
 from rich.console import Console
@@ -423,7 +423,17 @@ class SARegularizer:
         return torch.clamp(-worst_margin, min=-self._margin)
 
 
-def train_dqn(args: Namespace, console: Console) -> None:
+def train_dqn(
+    args: Namespace,
+    console: Console,
+    episode_callback: Callable[[int, float], bool] | None = None,
+) -> bool:
+    """Train WocaR-DQN or vanilla DQN and save the checkpoint to args.save.
+
+    episode_callback, if given, is called after every finished training episode with
+    the step and the episode's mean return over the cars. Returning True stops training
+    early without saving a checkpoint. Returns True if training ran to the end.
+    """
     algorithm: str = getattr(args, "update_function", Algorithm.WOCAR_DQN.value)
     is_vanilla: bool = algorithm == Algorithm.DQN
     label: str = "vanilla DQN" if is_vanilla else "WocaR-DQN"
@@ -485,90 +495,97 @@ def train_dqn(args: Namespace, console: Console) -> None:
 
         obs: np.ndarray = flatten_obs(env.reset(seed=args.seed)[0])
         episode_return: float = 0.0
+        stopped: bool = False  # set by episode_callback
 
-    with console.status(f"[bold green]Training {label} (0/{args.total_steps})...") as training_status:
-        for step in range(args.total_steps):
-            training_status.update(f"[bold green]Training {label} ({step}/{args.total_steps})...")
-            actor_obs: Tensor = _to_tensor(build_actor_obs(obs, n_agents), device)  # [n_agents, input_dim]
-            actions: list[int] = _select_actions(trainer, actor_obs, _exploration_probability(step, args))
+    try:
+        with console.status(f"[bold green]Training {label} (0/{args.total_steps})...") as training_status:
+            for step in range(args.total_steps):
+                training_status.update(f"[bold green]Training {label} ({step}/{args.total_steps})...")
+                actor_obs: Tensor = _to_tensor(build_actor_obs(obs, n_agents), device)  # [n_agents, input_dim]
+                actions: list[int] = _select_actions(trainer, actor_obs, _exploration_probability(step, args))
 
-            next_obs, reward, terminated, truncated, _info = env.step(tuple(actions))
-            agent_rewards: np.ndarray = np.asarray(reward, dtype=np.float32).reshape(-1)
-            if agent_rewards.size == 1:
-                agent_rewards = np.full(n_agents, agent_rewards.item(), dtype=np.float32)
-            elif agent_rewards.size != n_agents:
-                raise ValueError(
-                    f"Expected 1 or {n_agents} rewards, got {agent_rewards.size}"
+                next_obs, reward, terminated, truncated, _info = env.step(tuple(actions))
+                agent_rewards: np.ndarray = np.asarray(reward, dtype=np.float32).reshape(-1)
+                if agent_rewards.size == 1:
+                    agent_rewards = np.full(n_agents, agent_rewards.item(), dtype=np.float32)
+                elif agent_rewards.size != n_agents:
+                    raise ValueError(
+                        f"Expected 1 or {n_agents} rewards, got {agent_rewards.size}"
+                    )
+
+                agent_terminated: np.ndarray = np.asarray(terminated, dtype=np.bool_).reshape(-1)
+                if agent_terminated.size == 1:
+                    agent_terminated = np.full(
+                        n_agents, agent_terminated.item(), dtype=np.bool_
+                    )
+                elif agent_terminated.size != n_agents:
+                    raise ValueError(
+                        f"Expected 1 or {n_agents} termination flags, "
+                        f"got {agent_terminated.size}"
+                    )
+
+                episode_done: bool = bool(agent_terminated.all()) or bool(
+                    np.asarray(truncated, dtype=np.bool_).any()
                 )
+                next_obs = flatten_obs(next_obs)
+                # Built before any reset, so it is the real next observation.
+                next_actor_obs: Tensor = _to_tensor(build_actor_obs(next_obs, n_agents), device)
 
-            agent_terminated: np.ndarray = np.asarray(terminated, dtype=np.bool_).reshape(-1)
-            if agent_terminated.size == 1:
-                agent_terminated = np.full(
-                    n_agents, agent_terminated.item(), dtype=np.bool_
+                for agent in range(n_agents):
+                    buffer.add(
+                        actor_obs[agent],
+                        actions[agent],
+                        float(agent_rewards[agent]),
+                        next_actor_obs[agent],
+                        float(agent_terminated[agent]),
+                    )
+
+                episode_return += float(agent_rewards.mean())
+                if episode_done:
+                    writer.add_scalar("episode/return", episode_return, step)
+                    if episode_callback is not None:
+                        stopped = episode_callback(step, episode_return)
+                    episode_return = 0.0
+                    next_obs = flatten_obs(env.reset()[0])
+                obs = next_obs
+
+                if len(buffer) >= args.warmup:
+                    batch: Batch = buffer.sample(args.batch_size)
+                    metrics = trainer.update(batch, step)  # global env step drives eps_t, kappa_wst
+                    if step % 100 == 0:
+                        for name, value in metrics._asdict().items():
+                          if np.isfinite(value):
+                              writer.add_scalar(f"{log_prefix}/{name}", value, step)
+
+                if renderer is not None:
+                    renderer.publish_if_due(step, policy_weights)
+                if stopped:
+                    break
+
+        with console.status(f"[bold green]Saving {label}..."):
+            if args.save and not stopped:
+                torch.save(
+                    {
+                        "algorithm": str(algorithm),
+                        WEIGHTS_KEY[algorithm]: policy_weights(),
+                        "n_agents": n_agents,
+                        "obs_dim": obs_dim,
+                        "n_actions": n_actions,
+                        "hidden": args.hidden,
+                        "dqn_env": env_name,
+                        "args": _plain_args(args),
+                        "reward_function": args.reward,
+                        "team_weight": float(env.unwrapped.config["team_reward_weight"]),
+                    },
+                    args.save,
                 )
-            elif agent_terminated.size != n_agents:
-                raise ValueError(
-                    f"Expected 1 or {n_agents} termination flags, "
-                    f"got {agent_terminated.size}"
-                )
-
-            episode_done: bool = bool(agent_terminated.all()) or bool(
-                np.asarray(truncated, dtype=np.bool_).any()
-            )
-            next_obs = flatten_obs(next_obs)
-            # Built before any reset, so it is the real next observation.
-            next_actor_obs: Tensor = _to_tensor(build_actor_obs(next_obs, n_agents), device)
-
-            for agent in range(n_agents):
-                buffer.add(
-                    actor_obs[agent],
-                    actions[agent],
-                    float(agent_rewards[agent]),
-                    next_actor_obs[agent],
-                    float(agent_terminated[agent]),
-                )
-
-            episode_return += float(agent_rewards.mean())
-            if episode_done:
-                writer.add_scalar("episode/return", episode_return, step)
-                episode_return = 0.0
-                next_obs = flatten_obs(env.reset()[0])
-            obs = next_obs
-
-            if len(buffer) >= args.warmup:
-                batch: Batch = buffer.sample(args.batch_size)
-                metrics = trainer.update(batch, step)  # global env step drives eps_t, kappa_wst
-                if step % 100 == 0:
-                    for name, value in metrics._asdict().items():
-                      if np.isfinite(value):
-                          writer.add_scalar(f"{log_prefix}/{name}", value, step)
-
+    finally:  # also after an exception, so a tuning worker that goes on leaks nothing
+        with console.status("[bold green]Cleaning up..."):
             if renderer is not None:
-                renderer.publish_if_due(step, policy_weights)
-
-    with console.status(f"[bold green]Saving {label}..."):
-        if args.save:
-            torch.save(
-                {
-                    "algorithm": str(algorithm),
-                    WEIGHTS_KEY[algorithm]: policy_weights(),
-                    "n_agents": n_agents,
-                    "obs_dim": obs_dim,
-                    "n_actions": n_actions,
-                    "hidden": args.hidden,
-                    "dqn_env": env_name,
-                    "args": _plain_args(args),
-                    "reward_function": args.reward,
-                    "team_weight": float(env.unwrapped.config["team_reward_weight"]),
-                },
-                args.save,
-            )
-
-    with console.status("[bold green]Cleaning up..."):
-        if renderer is not None:
-            renderer.close()
-        writer.close()
-        env.close()
+                renderer.close()
+            writer.close()
+            env.close()
+    return not stopped
 
 
 def _plain_args(args: Namespace) -> dict:

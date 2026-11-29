@@ -16,6 +16,10 @@ class ConfigArgumentParser:
     def __init__(self, parser: argparse.ArgumentParser) -> None:
         self._parser: argparse.ArgumentParser = parser
 
+    def set_defaults(self, **defaults: Any) -> None:
+        """Change defaults; a --config file and the command line still override them."""
+        self._parser.set_defaults(**defaults)
+
     def parse(self, argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         """Apply the --config file (if any) as defaults, then parse the command line."""
         config_path: Optional[Path] = self._parse_config_path(argv)
