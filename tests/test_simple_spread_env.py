@@ -12,7 +12,15 @@ from mpe2 import simple_spread_v3
 from pettingzoo import ParallelEnv
 from rich.console import Console
 
-from src.marl.env import any_vehicle_crashed, build_actor_obs, flatten_obs, make_env
+from src.marl.env import (
+    ENV_NAMES,
+    ENV_SPECS,
+    any_vehicle_crashed,
+    build_actor_obs,
+    checkpoint_env_name,
+    flatten_obs,
+    make_env,
+)
 from src.marl.models import Actor
 from src.marl.rendering import PolicyPlayer, StepResult
 from src.marl.simple_spread import (
@@ -312,10 +320,83 @@ def test_simple_spread_checkpoint_trains_and_plays_back(
         _assert_zero_radius_bounds(trained[0])
 
     checkpoint = torch.load(checkpoint_path, map_location="cpu")
-    assert checkpoint.get("env", checkpoint.get("dqn_env")) == "simple_spread"
+    assert checkpoint["env"] == "simple_spread"
+    if update_function != "mappo":
+        assert checkpoint["dqn_env"] == "simple_spread"
+        assert checkpoint["reward_function"] is None  # Simple Spread has no reward options
     steps, result = _play_one_episode(evaluator._build_player(str(checkpoint_path)))
     assert steps == SIMPLE_SPREAD_MAX_CYCLES
     assert result.crashed is None
+
+
+def test_dqn_checkpoints_save_the_env_and_reward_function(tmp_path: Path) -> None:
+    checkpoint_path = tmp_path / "highway.pt"
+    args: Namespace = build_parser().parse(
+        [
+            "--update-function", "wocar_dqn",
+            "--env", "highway",
+            "--agents", "2",
+            "--reward", "mean",
+            "--total-steps", "30",
+            "--warmup", "20",
+            "--batch-size", "8",
+            "--save", str(checkpoint_path),
+            "--logdir", str(tmp_path / "runs"),
+            "--run-name", "highway",
+        ]
+    )
+    dqn.train_dqn(args, Console(quiet=True))
+
+    checkpoint = torch.load(checkpoint_path, map_location="cpu")
+    assert checkpoint["env"] == "highway"
+    assert checkpoint["dqn_env"] == "highway"
+    assert checkpoint["reward_function"] == "mean"
+
+
+@pytest.mark.parametrize(
+    ("checkpoint", "expected"),
+    [
+        ({"env": "simple_spread"}, "simple_spread"),
+        ({"dqn_env": "intersection"}, "intersection"),  # saved before the rename
+        ({"env": "simple_spread", "dqn_env": "intersection"}, "simple_spread"),
+        ({}, "highway"),  # saved before the env was recorded
+    ],
+)
+def test_checkpoint_env_name_reads_new_and_old_keys(checkpoint: dict, expected: str) -> None:
+    assert checkpoint_env_name(checkpoint) == expected
+
+
+def test_old_dqn_env_checkpoint_plays_its_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    names = _record_env_names(monkeypatch, dqn)
+    checkpoint = {
+        "robust_q": dqn._build_robust_q(
+            OBS_DIM + N_AGENTS, N_ACTIONS, 8, torch.device("cpu")
+        ).state_dict(),
+        "n_agents": N_AGENTS,
+        "obs_dim": OBS_DIM,
+        "n_actions": N_ACTIONS,
+        "hidden": 8,
+        "dqn_env": "simple_spread",
+        "reward_function": "team",
+    }
+    dqn.build_dqn_player(checkpoint, render=False).close()
+    assert names == ["simple_spread"]
+
+
+@pytest.mark.parametrize("env_name", ENV_NAMES)
+def test_observation_bounds_come_from_the_env_table(env_name: str) -> None:
+    assert dqn._observation_bounds(env_name) == ENV_SPECS[env_name].observation_bounds
+
+
+def test_env_table_bounds() -> None:
+    assert ENV_SPECS["highway"].observation_bounds == (-1.0, 1.0)
+    assert ENV_SPECS["intersection"].observation_bounds == (-1.0, 1.0)
+    assert ENV_SPECS["simple_spread"].observation_bounds == (-np.inf, np.inf)
+
+
+def test_observation_bounds_reject_an_unknown_env() -> None:
+    with pytest.raises(ValueError, match="Unknown environment"):
+        dqn._observation_bounds("racetrack")
 
 
 def _assert_zero_radius_bounds(training: dqn.WocaRDQNTrainer) -> None:

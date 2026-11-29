@@ -55,7 +55,17 @@ from torch.utils.tensorboard import SummaryWriter
 
 from ..attacks.bounds import DEFAULT_OBSERVATION_BOUNDS
 from ..attacks.registry import ObservationAttack
-from ..env import LEGACY_ENV_NAME, any_vehicle_crashed, build_actor_obs, flatten_obs, make_env
+from ..env import (
+    ENV_CHECKPOINT_KEY,
+    LEGACY_ENV_CHECKPOINT_KEY,
+    LEGACY_ENV_NAME,
+    any_vehicle_crashed,
+    build_actor_obs,
+    checkpoint_env_name,
+    env_spec,
+    flatten_obs,
+    make_env,
+)
 
 from functools import partial
 
@@ -480,7 +490,7 @@ def train_dqn(args: Namespace, console: Console) -> None:
                 n_actions,
                 args,
                 device,
-                _observation_bounds(env_name, first_observation_space),
+                _observation_bounds(env_name),
             )
             policy_weights = trainer.robust_q_state_dict
 
@@ -573,9 +583,10 @@ def train_dqn(args: Namespace, console: Console) -> None:
                     "obs_dim": obs_dim,
                     "n_actions": n_actions,
                     "hidden": args.hidden,
-                    "dqn_env": env_name,
+                    ENV_CHECKPOINT_KEY: env_name,
+                    LEGACY_ENV_CHECKPOINT_KEY: env_name,
                     "args": _plain_args(args),
-                    "reward_function": args.reward,
+                    "reward_function": _reward_function_label(env_name, args.reward),
                     "team_weight": _team_weight(env),
                 },
                 args.save,
@@ -596,11 +607,14 @@ def _reward_scale(env_name: str, requested: float | None) -> float:
     return scale
 
 
-def _observation_bounds(env_name: str, observation_space: spaces.Box) -> tuple[float, float]:
-    """Range of one agent's observation: Simple Spread's own (unbounded), else highway-env's [-1, 1]."""
-    if env_name == "simple_spread":
-        return float(observation_space.low.min()), float(observation_space.high.max())
-    return DEFAULT_OBSERVATION_BOUNDS
+def _observation_bounds(env_name: str) -> tuple[float, float]:
+    """Range of one agent's observation, from the env table; raises for an unknown env."""
+    return env_spec(env_name).observation_bounds
+
+
+def _reward_function_label(env_name: str, reward_function: str) -> str | None:
+    """The reward function to record in the checkpoint, or None for envs without reward options."""
+    return reward_function if env_spec(env_name).has_reward_options else None
 
 
 def _team_weight(env: gym.Env) -> float | None:
@@ -751,10 +765,8 @@ class DqnPlayer(PolicyPlayer):
             team_weight=team_weight,
             render_agents=render_agents,
         )
-        first_observation_space = self._env.observation_space.spaces[0]
-        assert isinstance(first_observation_space, spaces.Box)
         self._observation_bounds: tuple[float, float] = _observation_bounds(
-            env_name, first_observation_space
+            env_name
         )  # the attacks clamp to the env's own range
         self._policy: BoundedModule = _build_robust_q(
             obs_dim + n_agents, n_actions, hidden, self._device
@@ -854,8 +866,9 @@ def build_dqn_player(
         checkpoint["obs_dim"],
         checkpoint["n_actions"],
         checkpoint["hidden"],
-        env_name=checkpoint.get("dqn_env", LEGACY_ENV_NAME),
-        reward_function=checkpoint.get("reward_function", "mean"),
+        env_name=checkpoint_env_name(checkpoint),
+        # None for envs without reward options, which ignore it
+        reward_function=checkpoint.get("reward_function") or "mean",
         team_weight=checkpoint.get("team_weight"),
         render=render,
         render_agents=render_agents,

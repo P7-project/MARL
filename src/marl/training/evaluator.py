@@ -13,6 +13,7 @@ import torch
 from torch import Tensor
 
 from ..attacks.registry import ObservationAttack, build_attack
+from ..env import checkpoint_env_name
 from ..rendering import PolicyPlayer, StepResult, evaluate_in_windows
 from .attack_logging import (
     RESULTS_FILE,
@@ -87,7 +88,7 @@ def evaluate_attacked(args: Namespace) -> dict:
         "settings": {
             "checkpoint": args.eval,
             "algorithm": checkpoint["algorithm"],
-            "env": checkpoint.get("dqn_env", "highway"),
+            "env": checkpoint_env_name(checkpoint),
             "n_agents": n_agents,
             "attack": args.attack,
             "attacked_agents": attacked_agents,

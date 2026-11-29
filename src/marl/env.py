@@ -1,6 +1,7 @@
 """Team environment setup (MPE2 Simple Spread, highway-env) and observation helpers."""
 
-from typing import Any
+from math import inf
+from typing import Any, NamedTuple
 
 import gymnasium as gym
 import numpy as np
@@ -13,9 +14,10 @@ from highway_env.vehicle.controller import ControlledVehicle
 from .reward_funcs import get_reward_function
 from .simple_spread import SimpleSpreadEnv
 
-ENV_NAMES: tuple[str, ...] = ("simple_spread", "highway", "intersection")
 DEFAULT_ENV_NAME: str = "highway"  # CLI default; simple_spread is opt-in with --env
 LEGACY_ENV_NAME: str = "highway"  # for checkpoints saved before the env was recorded
+ENV_CHECKPOINT_KEY: str = "env"
+LEGACY_ENV_CHECKPOINT_KEY: str = "dqn_env"  # older DQN checkpoints saved the env under this key
 
 # A highway episode ends as soon as any controlled vehicle crashes, so a
 # teammate's crash already ends the episode for everyone and the mixed term
@@ -193,6 +195,37 @@ class TeamIntersectionEnv(ConnectedLaneMultiAgentIntersectionEnv):
 
 gym.register(id="team-highway-v0", entry_point=TeamHighwayEnv)
 gym.register(id="team-intersection-v0", entry_point=TeamIntersectionEnv)
+
+
+class EnvSpec(NamedTuple):
+    """What the training and attack code needs to know about one team environment."""
+
+    observation_bounds: tuple[float, float]  # range the attacks clamp perturbed observations to
+    has_reward_options: bool  # whether --reward and --team-weight apply
+    per_agent_termination: bool  # agents finish separately (MAPPO needs one shared episode end)
+
+
+# highway-env normalises its observations to [-1, 1]; MPE2 Simple Spread is unbounded.
+ENV_SPECS: dict[str, EnvSpec] = {
+    "simple_spread": EnvSpec((-inf, inf), has_reward_options=False, per_agent_termination=False),
+    "highway": EnvSpec((-1.0, 1.0), has_reward_options=True, per_agent_termination=False),
+    "intersection": EnvSpec((-1.0, 1.0), has_reward_options=True, per_agent_termination=True),
+}
+ENV_NAMES: tuple[str, ...] = tuple(ENV_SPECS)
+
+
+def env_spec(name: str) -> EnvSpec:
+    """The table entry of the named environment; raises for an unknown name."""
+    if name not in ENV_SPECS:
+        raise ValueError(f"Unknown environment: {name!r}, expected one of {ENV_NAMES}")
+    return ENV_SPECS[name]
+
+
+def checkpoint_env_name(checkpoint: dict) -> str:
+    """The env a checkpoint was trained on, also for older checkpoints (dqn_env key or none)."""
+    if ENV_CHECKPOINT_KEY in checkpoint:
+        return checkpoint[ENV_CHECKPOINT_KEY]
+    return checkpoint.get(LEGACY_ENV_CHECKPOINT_KEY, LEGACY_ENV_NAME)
 
 
 def make_env(

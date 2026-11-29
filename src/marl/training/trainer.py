@@ -10,7 +10,14 @@ from rich.console import Console
 from rich.live import Live
 from torch.utils.tensorboard import SummaryWriter
 
-from ..env import LEGACY_ENV_NAME, any_vehicle_crashed, build_actor_obs, flatten_obs, make_env
+from ..env import (
+    ENV_SPECS,
+    LEGACY_ENV_NAME,
+    any_vehicle_crashed,
+    build_actor_obs,
+    flatten_obs,
+    make_env,
+)
 from ..mappo import ppo_update
 from ..models import Actor, Critic
 from functools import partial
@@ -19,8 +26,6 @@ from ..rendering import AsyncPolicyRenderer, PolicyPlayer, StepResult, Weights, 
 
 
 console = Console()
-
-MAPPO_ENV_NAMES: tuple[str, ...] = ("simple_spread", "highway")
 
 
 def train(args: Namespace) -> None:
@@ -32,8 +37,11 @@ def train(args: Namespace) -> None:
 
         n_agents = args.agents
         env_name: str = getattr(args, "env", LEGACY_ENV_NAME)
-        if env_name not in MAPPO_ENV_NAMES:
-            raise ValueError(f"MAPPO supports {MAPPO_ENV_NAMES}, got {env_name!r}")
+        mappo_env_names: tuple[str, ...] = tuple(
+            name for name, spec in ENV_SPECS.items() if not spec.per_agent_termination
+        )  # MAPPO's rollout ends the episode for all agents at once
+        if env_name not in mappo_env_names:
+            raise ValueError(f"MAPPO supports {mappo_env_names}, got {env_name!r}")
         env = make_env(
             n_agents,
             name=env_name,
