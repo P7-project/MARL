@@ -48,17 +48,27 @@ from ..models import mlp
 
 from argparse import Namespace
 
+import gymnasium as gym
 import numpy as np
+from highway_env.envs.common.abstract import AbstractEnv
 from torch.utils.tensorboard import SummaryWriter
 
+from ..attacks.bounds import DEFAULT_OBSERVATION_BOUNDS
 from ..attacks.registry import ObservationAttack
 from ..env import (
+    ENV_CHECKPOINT_KEY,
+    LEGACY_ENV_CHECKPOINT_KEY,
+    LEGACY_ENV_NAME,
+    EpisodeEnding,
     any_vehicle_crashed,
     build_actor_obs,
+    checkpoint_env_name,
     crashed_vehicle_fraction,
+    env_spec,
     flatten_obs,
     make_env,
 )
+
 from functools import partial
 
 from ..rendering import AsyncPolicyRenderer, PolicyPlayer, StepResult, Weights, create_renderer
@@ -69,6 +79,12 @@ if TYPE_CHECKING:
     from ..vanilla_dqn import VanillaDQNTrainer
 
 from ..algorithms import Algorithm
+
+# Simple Spread's rewards are about -2 per step. Unscaled, gamma = 0.99 pushes the Q
+# targets towards -200, the Tanh units saturate and the policy collapses to one action.
+# Scaling keeps the rewards of order 1, as highway's [0, 1] rewards and WocaR-RL's
+# reward clipping do.
+DEFAULT_REWARD_SCALES: dict[str, float] = {"simple_spread": 0.1}
 
 WEIGHTS_KEY: dict[str, str] = {Algorithm.WOCAR_DQN: "robust_q", Algorithm.DQN: "q"}  # checkpoint key of the acting network
 
@@ -442,7 +458,8 @@ def train_dqn(args: Namespace, console: Console) -> None:
         torch.manual_seed(args.seed)
 
         n_agents: int = args.agents
-        env_name: str = getattr(args, "dqn_env", "highway")
+        env_name: str = getattr(args, "env", getattr(args, "dqn_env", LEGACY_ENV_NAME))
+        args.reward_scale = _reward_scale(env_name, getattr(args, "reward_scale", None))
         episode_ending: str | None = getattr(args, "episode_ending", None)
         env = make_env(
             n_agents,
@@ -471,7 +488,14 @@ def train_dqn(args: Namespace, console: Console) -> None:
             trainer = build_vanilla_trainer(obs_dim, n_agents, n_actions, args, device)
             policy_weights = trainer.q_state_dict
         else:
-            trainer = _build_trainer(obs_dim, n_agents, n_actions, args, device)
+            trainer = _build_trainer(
+                obs_dim,
+                n_agents,
+                n_actions,
+                args,
+                device,
+                _observation_bounds(env_name),
+            )
             policy_weights = trainer.robust_q_state_dict
 
         buffer: ReplayBuffer = ReplayBuffer(args.buffer_size, input_dim, device)
@@ -527,16 +551,26 @@ def train_dqn(args: Namespace, console: Console) -> None:
             next_actor_obs: Tensor = _to_tensor(build_actor_obs(next_obs, n_agents), device)
 
             # Mask from the start of the step: a car's own crash reward counts, later rewards do not.
+            # Unscaled, as in evaluation.
             episode_return += float((agent_rewards * alive).mean())
             alive = _add_alive_transitions(
-                buffer, alive, actor_obs, actions, agent_rewards, next_actor_obs, agent_terminated
+                buffer,
+                alive,
+                actor_obs,
+                actions,
+                agent_rewards,
+                next_actor_obs,
+                agent_terminated,
+                reward_scale=args.reward_scale,
             )
             episode_done: bool = not alive.any() or bool(
                 np.asarray(truncated, dtype=np.bool_).any()
             )
             if episode_done:
                 writer.add_scalar("episode/return", episode_return, step)
-                writer.add_scalar("episode/crashed_fraction", crashed_vehicle_fraction(env), step)
+                crashed_fraction: float | None = crashed_vehicle_fraction(env)
+                if crashed_fraction is not None:  # envs without vehicles (MPE2) have none
+                    writer.add_scalar("episode/crashed_fraction", crashed_fraction, step)
                 episode_return = 0.0
                 alive = np.ones(n_agents, dtype=np.bool_)
                 next_obs = flatten_obs(env.reset()[0])
@@ -563,12 +597,12 @@ def train_dqn(args: Namespace, console: Console) -> None:
                     "obs_dim": obs_dim,
                     "n_actions": n_actions,
                     "hidden": args.hidden,
-                    "dqn_env": env_name,
+                    ENV_CHECKPOINT_KEY: env_name,
+                    LEGACY_ENV_CHECKPOINT_KEY: env_name,
                     "args": _plain_args(args),
-                    "reward_function": args.reward,
-                    "team_weight": float(env.unwrapped.config["team_reward_weight"]),
-                    # Intersection has no key and always ends per car.
-                    "episode_ending": env.unwrapped.config.get("episode_ending", "per_car"),
+                    "reward_function": _reward_function_label(env_name, args.reward),
+                    "team_weight": _team_weight(env),
+                    "episode_ending": _episode_ending(env),
                 },
                 args.save,
             )
@@ -578,6 +612,43 @@ def train_dqn(args: Namespace, console: Console) -> None:
             renderer.close()
         writer.close()
         env.close()
+
+
+def _reward_scale(env_name: str, requested: float | None) -> float:
+    """The requested reward scale, or the environment's default."""
+    scale: float = DEFAULT_REWARD_SCALES.get(env_name, 1.0) if requested is None else requested
+    if not scale > 0.0:
+        raise ValueError(f"--reward-scale must be positive, got {scale}")
+    return scale
+
+
+def _observation_bounds(env_name: str) -> tuple[float, float]:
+    """Range of one agent's observation, from the env table; raises for an unknown env."""
+    return env_spec(env_name).observation_bounds
+
+
+def _reward_function_label(env_name: str, reward_function: str) -> str | None:
+    """The reward function to record in the checkpoint, or None for envs without reward options."""
+    return reward_function if env_spec(env_name).has_reward_options else None
+
+
+def _team_weight(env: gym.Env) -> float | None:
+    """The driving env's resolved team weight, or None for envs without one (MPE2)."""
+    unwrapped = env.unwrapped
+    if not isinstance(unwrapped, AbstractEnv):
+        return None
+    return float(unwrapped.config["team_reward_weight"])
+
+
+def _episode_ending(env: gym.Env) -> str | None:
+    """The driving env's episode ending, or None for envs without vehicles (MPE2).
+
+    Intersection has no episode_ending key and always ends per car.
+    """
+    unwrapped = env.unwrapped
+    if not isinstance(unwrapped, AbstractEnv):
+        return None
+    return unwrapped.config.get("episode_ending", EpisodeEnding.PER_CAR.value)
 
 
 def _plain_args(args: Namespace) -> dict:
@@ -595,7 +666,12 @@ def _plain_value(value: Any) -> Any:
 
 
 def _build_trainer(
-    obs_dim: int, n_agents: int, n_actions: int, args: Namespace, device: torch.device
+    obs_dim: int,
+    n_agents: int,
+    n_actions: int,
+    args: Namespace,
+    device: torch.device,
+    observation_bounds: tuple[float, float] = DEFAULT_OBSERVATION_BOUNDS,
 ) -> WocaRDQNTrainer:
     input_dim: int = obs_dim + n_agents
     perturbation_scale: Tensor = torch.cat(
@@ -623,8 +699,8 @@ def _build_trainer(
             shape="exponential",
         ),
         kappa_reg=args.kappa_reg,
-        observation_low=-1.0,
-        observation_high=1.0,
+        observation_low=observation_bounds[0],
+        observation_high=observation_bounds[1],
         regularizer_margin=args.regularizer_margin,
         use_double_dqn=args.double_dqn,
         perturbation_scale=perturbation_scale,
@@ -651,18 +727,20 @@ def _add_alive_transitions(
     agent_rewards: np.ndarray,
     next_actor_obs: Tensor,
     agent_terminated: np.ndarray,
+    reward_scale: float = 1.0,
 ) -> np.ndarray:
     """Store one transition per car alive at the start of the step; return who is alive after it.
 
     A car's terminal step is stored (terminated = 1); after that it stores nothing until
-    the next episode, although the env still needs an action for it.
+    the next episode, although the env still needs an action for it. The stored rewards
+    are multiplied by reward_scale.
     """
     for agent in range(len(alive)):
         if alive[agent]:
             buffer.add(
                 actor_obs[agent],
                 actions[agent],
-                float(agent_rewards[agent]),
+                float(agent_rewards[agent]) * reward_scale,
                 next_actor_obs[agent],
                 float(agent_terminated[agent]),
             )
@@ -715,7 +793,7 @@ class ReplayBuffer:
 
 
 class DqnPlayer(PolicyPlayer):
-    """Plays the greedy policy (Q_r for WocaR-DQN, Q for vanilla DQN) in a multi-agent driving environment."""
+    """Plays the greedy policy (Q_r for WocaR-DQN, Q for vanilla DQN) in a multi-agent team environment."""
 
     def __init__(
         self,
@@ -723,7 +801,7 @@ class DqnPlayer(PolicyPlayer):
         obs_dim: int,
         n_actions: int,
         hidden: int,
-        env_name: str = "highway",
+        env_name: str = LEGACY_ENV_NAME,
         reward_function: str = "mean",
         team_weight: float | None = None,
         render: bool = True,
@@ -743,6 +821,9 @@ class DqnPlayer(PolicyPlayer):
             render_agents=render_agents,
             episode_ending=episode_ending,
         )
+        self._observation_bounds: tuple[float, float] = _observation_bounds(
+            env_name
+        )  # the attacks clamp to the env's own range
         self._policy: BoundedModule = _build_robust_q(
             obs_dim + n_agents, n_actions, hidden, self._device
         )
@@ -794,7 +875,7 @@ class DqnPlayer(PolicyPlayer):
         self._alive = self._alive & ~agent_terminated
         episode_truncated = np.asarray(truncated, dtype=np.bool_)
         finished: bool = not self._alive.any() or bool(episode_truncated.any())
-        crashed: bool = any_vehicle_crashed(self._env)
+        crashed: bool | None = any_vehicle_crashed(self._env)  # None for envs without vehicles (MPE2)
         return StepResult(
             finished=finished,
             reward=reward,
@@ -830,7 +911,12 @@ class DqnPlayer(PolicyPlayer):
     ) -> Tensor:
         """Greedy actions under the attack; also counts the changed decisions."""
         perturbed: Tensor = attack(
-            self._policy, actor_obs, self._attack_epsilon, attacked_mask, self._obs_dim
+            self._policy,
+            actor_obs,
+            self._attack_epsilon,
+            attacked_mask,
+            self._obs_dim,
+            observation_bounds=self._observation_bounds,
         )
         actions: Tensor = self._policy(perturbed).argmax(dim=1)
         self._attacked_decisions += int(attacked_mask.sum())
@@ -846,8 +932,9 @@ def build_dqn_player(
         checkpoint["obs_dim"],
         checkpoint["n_actions"],
         checkpoint["hidden"],
-        env_name=checkpoint.get("dqn_env", "highway"),
-        reward_function=checkpoint.get("reward_function", "mean"),
+        env_name=checkpoint_env_name(checkpoint),
+        # None for envs without reward options, which ignore it
+        reward_function=checkpoint.get("reward_function") or "mean",
         team_weight=checkpoint.get("team_weight"),
         render=render,
         render_agents=render_agents,

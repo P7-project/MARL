@@ -52,7 +52,7 @@ Defaults are the `build_parser` defaults (see also `scripts/train.md`).
 | `run_name` | Sub-directory name inside `logdir`. Every run gets its own new folder: if `<logdir>/<run_name>` already exists (same-second start or a reused name), `_2`, `_3`, ... is appended; the final name is printed at launch. | str | `null` (becomes `<update_function>_<day>_<HH-MM-SS>`) | all |
 | `agents` | Number of controlled vehicles. | int | 3 | mappo, wocar_dqn, dqn |
 | `reward` | Reward function for the multi-agent environments (`marl.reward_funcs`). | keys of `REWARD_FUNCTIONS` in `src/marl/reward_funcs.py` | `team` | mappo, wocar_dqn, dqn |
-| `episode_ending` | How a highway episode ends. `fleet`: any crash ends it for every car. `per_car`: a crashed car stops on its own (it stays on the road as a stopped obstacle) and the episode ends when all cars are done or at the time limit. Intersection always ends per car and rejects `fleet`. | `fleet`, `per_car`, or `null` | `null` (fleet for highway, per car for intersection) | wocar_dqn, dqn |
+| `episode_ending` | How a highway episode ends; applies to highway only. `fleet`: any crash ends it for every car. `per_car`: a crashed car stops on its own (it stays on the road as a stopped obstacle) and the episode ends when all cars are done or at the time limit. Intersection always ends per car and rejects `fleet`; `simple_spread` rejects any value; `mappo` rejects `per_car`. | `fleet`, `per_car`, or `null` | `null` (fleet for highway, per car for intersection) | wocar_dqn, dqn |
 | `team_weight` | Weight of the teammates' mean reward in each agent's reward, in [0, 1]. Only used by `reward: team`. | float or `null` | `null` (0.25 for highway, 0.1 for intersection) | mappo, wocar_dqn, dqn |
 | `render` | Show the current policy in a separate window while training. | bool | `false` | mappo, wocar_dqn, dqn |
 | `render_fps` | Frames per second of the render process. | float | 15.0 | mappo, wocar_dqn, dqn |
@@ -89,9 +89,10 @@ Defaults are the `build_parser` defaults (see also `scripts/train.md`).
 
 | Key | What it does | Type / allowed values | Default | Used by |
 |---|---|---|---|---|
-| `dqn_env` | Environment for WocaR-DQN. | `highway`, `intersection` | `highway` | wocar_dqn, dqn |
+| `env` | Team environment (`dqn_env` is an older name). | `simple_spread`, `highway`, `intersection` (intersection: wocar_dqn, dqn only) | `highway` | mappo, wocar_dqn, dqn |
 | `lr` | Learning rate. WocaR-DQN: `Q_v`, `Q_phi` and `Q_r`; vanilla DQN: its one Q-network. | float | 1e-4 | wocar_dqn, dqn |
 | `regularizer_margin` | Margin of the regularizer hinge (official `hinge_c`). | float | 1 | wocar_dqn |
+| `reward_scale` | Factor on the rewards the DQN modes learn from; logged and evaluated returns stay unscaled. | float > 0 or `null` | `null` (0.1 for simple_spread, 1 otherwise) | wocar_dqn, dqn |
 | `hidden` | Width of the Q-networks. WocaR-DQN: `Q_v`, `Q_phi` and `Q_r`; vanilla DQN: its one Q-network and its target. | int | 64 | wocar_dqn, dqn |
 | `tau` | Soft-update coefficient for the target network `Q_v'`. | float | 0.005 | wocar_dqn, dqn |
 | `dqn_kappa_wst_final` | Final value of `kappa_wst`, the weight of `Q_phi` in the `Q_r` target (exponential ramp). WocaR-DQN only; WocaR-PPO uses `kappa_wst_final`. | float | 0.5 | wocar_dqn |

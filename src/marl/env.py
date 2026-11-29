@@ -1,17 +1,24 @@
-"""Highway environment setup and observation helpers."""
+"""Team environment setup (MPE2 Simple Spread, highway-env) and observation helpers."""
 
 from enum import StrEnum
-from typing import Any
+from math import inf
+from typing import Any, NamedTuple
 
 import gymnasium as gym
 import numpy as np
 from highway_env import utils
+from highway_env.envs.common.abstract import AbstractEnv
 from highway_env.envs.highway_env import HighwayEnv
 from highway_env.envs.intersection_env import ConnectedLaneMultiAgentIntersectionEnv
 from highway_env.vehicle.controller import ControlledVehicle
 
 from .reward_funcs import get_reward_function
+from .simple_spread import SimpleSpreadEnv
 
+DEFAULT_ENV_NAME: str = "highway"  # CLI default; simple_spread is opt-in with --env
+LEGACY_ENV_NAME: str = "highway"  # for checkpoints saved before the env was recorded
+ENV_CHECKPOINT_KEY: str = "env"
+LEGACY_ENV_CHECKPOINT_KEY: str = "dqn_env"  # older DQN checkpoints saved the env under this key
 
 # A highway episode ends as soon as any controlled vehicle crashes, so a
 # teammate's crash already ends the episode for everyone and the mixed term
@@ -211,20 +218,63 @@ gym.register(id="team-highway-v0", entry_point=TeamHighwayEnv)
 gym.register(id="team-intersection-v0", entry_point=TeamIntersectionEnv)
 
 
+class EnvSpec(NamedTuple):
+    """What the training and attack code needs to know about one team environment."""
+
+    observation_bounds: tuple[float, float]  # range the attacks clamp perturbed observations to
+    has_reward_options: bool  # whether --reward and --team-weight apply
+    per_agent_termination: bool  # agents finish separately (MAPPO needs one shared episode end)
+
+
+# highway-env normalises its observations to [-1, 1]; MPE2 Simple Spread is unbounded.
+ENV_SPECS: dict[str, EnvSpec] = {
+    "simple_spread": EnvSpec((-inf, inf), has_reward_options=False, per_agent_termination=False),
+    "highway": EnvSpec((-1.0, 1.0), has_reward_options=True, per_agent_termination=False),
+    "intersection": EnvSpec((-1.0, 1.0), has_reward_options=True, per_agent_termination=True),
+}
+ENV_NAMES: tuple[str, ...] = tuple(ENV_SPECS)
+
+
+def env_spec(name: str) -> EnvSpec:
+    """The table entry of the named environment; raises for an unknown name."""
+    if name not in ENV_SPECS:
+        raise ValueError(f"Unknown environment: {name!r}, expected one of {ENV_NAMES}")
+    return ENV_SPECS[name]
+
+
+def checkpoint_env_name(checkpoint: dict) -> str:
+    """The env a checkpoint was trained on, also for older checkpoints (dqn_env key or none)."""
+    if ENV_CHECKPOINT_KEY in checkpoint:
+        return checkpoint[ENV_CHECKPOINT_KEY]
+    return checkpoint.get(LEGACY_ENV_CHECKPOINT_KEY, LEGACY_ENV_NAME)
+
+
 def make_env(
     n_agents: int = 3,
     render_mode: str | None = None,
-    name: str = "highway",
+    name: str = LEGACY_ENV_NAME,
     reward_function: str = "team",
     team_weight: float | None = None,
     render_agents: int | None = None,
     episode_ending: str | None = None,
 ) -> gym.Env:
-    """render_agents (camera views in the window) and episode_ending only apply to highway."""
+    """Build the named team environment with one observation and action per agent.
+
+    The reward options apply only to the driving envs; Simple Spread ignores them.
+    render_agents (camera views in the window) only applies to highway.
+    episode_ending applies only to highway; intersection always ends per car and
+    Simple Spread has no cars, so it rejects any episode_ending.
+    """
     if team_weight is not None and (team_weight < 0.0 or team_weight > 1.0):
         raise ValueError(f"team_weight must be in [0, 1], got {team_weight}")
     if episode_ending is not None and episode_ending not in tuple(EpisodeEnding):
         raise ValueError(f"episode_ending must be one of {[e.value for e in EpisodeEnding]}, got {episode_ending}")
+    if name == "simple_spread":
+        if episode_ending is not None:
+            raise ValueError(
+                f"simple_spread has no cars; episode_ending must not be set, got {episode_ending}"
+            )
+        return SimpleSpreadEnv(n_agents, render_mode=render_mode)
     if name == "intersection" and episode_ending == EpisodeEnding.FLEET:
         raise ValueError("intersection always ends per car; episode_ending fleet is not supported")
     if name == "intersection":
@@ -298,14 +348,19 @@ def flatten_obs(obs) -> np.ndarray:
     )
 
 
-def any_vehicle_crashed(env: gym.Env) -> bool:
-    unwrapped: Any = env.unwrapped  # highway-env specific attributes are unknown to the type checker
+def any_vehicle_crashed(env: gym.Env) -> bool | None:
+    """Whether any controlled vehicle crashed, or None for envs without vehicles (MPE2)."""
+    unwrapped = env.unwrapped
+    if not isinstance(unwrapped, AbstractEnv):
+        return None
     return any(vehicle.crashed for vehicle in unwrapped.controlled_vehicles)
 
 
-def crashed_vehicle_fraction(env: gym.Env) -> float:
-    """Share of the controlled vehicles that have crashed."""
-    unwrapped: Any = env.unwrapped  # highway-env specific attributes are unknown to the type checker
+def crashed_vehicle_fraction(env: gym.Env) -> float | None:
+    """Share of the controlled vehicles that have crashed, or None for envs without vehicles (MPE2)."""
+    unwrapped = env.unwrapped
+    if not isinstance(unwrapped, AbstractEnv):
+        return None
     vehicles = unwrapped.controlled_vehicles
     return sum(vehicle.crashed for vehicle in vehicles) / len(vehicles)
 
