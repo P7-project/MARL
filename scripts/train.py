@@ -17,10 +17,10 @@ from marl.woca_r_rl.dqn import train_dqn
 
 console = Console()
 
-class UpdateFunction(Enum):
-    mappo = "mappo"
-    wocar_ppo = "wocar_ppo"
-    wocar_dqn = "wocar_dqn"
+from marl.algorithms import DQN_ALGORITHMS, Algorithm
+
+    
+
 
 
 def main() -> None:
@@ -31,13 +31,12 @@ def main() -> None:
     console.print(f"Run name: {args.run_name}")
     resolve_save_path(args)
 
-    if args.update_function == UpdateFunction.wocar_ppo.value:
+    if args.update_function == Algorithm.WOCAR_PPO:
         train_ppo(args)
-    elif args.update_function == UpdateFunction.wocar_dqn.value:
+    elif args.update_function in DQN_ALGORITHMS:
         train_dqn(args, console)
-    elif args.update_function == UpdateFunction.mappo.value:
+    elif args.update_function == Algorithm.MAPPO:
         train(args)
-    else:
         raise NotImplementedError(f"Update function {args.update_function} is not implemented!")
 
 
@@ -63,8 +62,8 @@ def build_parser() -> ConfigArgumentParser:
     parser.add_argument("--run-name", type=str, default=None)
     parser.add_argument(
         "--update-function",
-        choices=[f.value for f in UpdateFunction],
-        default=UpdateFunction.mappo.value,
+        choices=[algorithm.value for algorithm in Algorithm],
+        default=Algorithm.MAPPO.value,
     )
     parser.add_argument(
         "--reward",
