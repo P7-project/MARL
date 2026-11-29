@@ -61,6 +61,14 @@ uv run scripts/train.py --update-function wocar_dqn --env intersection \
     --agents 2 --total-steps 5000 --warmup 500 --render
 ```
 
+The paper experiments run from config files in `configs/` (per-car ending, individual rewards), e.g. `uv run scripts/train.py --config configs/wocar_dqn_highway_individual_per_car.json`. The five files:
+
+- `configs/dqn_highway_individual_per_car.json`: vanilla DQN, highway, 3 agents.
+- `configs/wocar_dqn_highway_individual_per_car.json`: WocaR-DQN, highway, 3 agents.
+- `configs/dqn_intersection_individual_per_car.json`: vanilla DQN, intersection, 2 agents.
+- `configs/wocar_dqn_intersection_individual_per_car.json`: WocaR-DQN, intersection, 2 agents.
+- `configs/wocar_dqn_simple_spread_3agents_1M.json`: WocaR-DQN, Simple Spread, 3 agents.
+
 ## Which arguments each mode reads
 
 | Argument group | `mappo` | `wocar_ppo` | `wocar_dqn` |
@@ -137,7 +145,7 @@ Both ramps start at step 0 and end at `--total-steps`. That window is our choice
 
 Defaults are placeholders, not paper values, unless the row says so.
 
-`dqn` (vanilla DQN) reads `--env`, `--hidden`, `--tau`, `--double-dqn`, `--lr`, `--buffer-size`, `--warmup`, `--batch-size` and `--explore-*` the same way, for its single network `Q` and target `Q'`. Example: `uv run scripts/train.py --config configs/dqn_highway_individual.json`.
+`dqn` (vanilla DQN) reads `--env`, `--hidden`, `--tau`, `--double-dqn`, `--lr`, `--buffer-size`, `--warmup`, `--batch-size` and `--explore-*` the same way, for its single network `Q` and target `Q'`. Example: `uv run scripts/train.py --config configs/dqn_highway_individual_per_car.json`.
 
 | Argument | Default | Meaning |
 |---|---|---|
