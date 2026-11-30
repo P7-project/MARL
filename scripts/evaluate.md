@@ -121,14 +121,15 @@ With `--attack`, one line is printed per epsilon. Its values are:
 |---|---|
 | `attacked` | Attacked cars / all cars. |
 | `eps` | Attack radius. |
-| `return` | Mean and standard deviation over episodes. An episode's return is the sum over steps of the reward averaged over all cars. |
+| `return` | Mean and standard deviation over episodes. An episode's return is the sum over steps of the reward averaged over all cars; a car that has terminated (per-car ending) adds 0 from the next step on. |
 | `crash_rate` | Fraction of episodes in which any controlled car crashed; `n/a` (`null`) on Simple Spread, which has no crashes. |
+| `crashed_fraction` | Mean over episodes of the share of controlled cars crashed at the end of the episode; `n/a` (`null`) on Simple Spread. With `fleet` ending (highway only) the episode stops at the first crash; with `per_car` it shows whether a crash spreads to teammates. Intersection always ends per car. |
 | `changed_actions` | Fraction of the attacked cars' decisions where the attack changed the chosen action. `n/a` if no car is attacked. |
 
 The results are always saved as `results.json` in the run folder (and copied to `--out` if given). The file has two parts:
 
-- `settings`: `checkpoint`, `algorithm`, `env`, `n_agents`, `attack`, `attacked_agents`, `epsilons`, `episodes`, `seed`.
-- `results`: one entry per epsilon, with `epsilon`, `return_mean`, `return_std`, `crash_rate` (`null` on Simple Spread), `changed_action_rate` (`null` if no car is attacked), and per episode `episode_returns`, `episode_crashes` (`null` on Simple Spread) and `episode_attacked_cars` (car indices from 0).
+- `settings`: `checkpoint`, `algorithm`, `env`, `n_agents`, `attack`, `attacked_agents`, `epsilons`, `episodes`, `seed`, `episode_ending` (from the checkpoint; `null` for Simple Spread and for checkpoints saved before it existed, which run with the env's default ending).
+- `results`: one entry per epsilon, with `epsilon`, `return_mean`, `return_std`, `crash_rate` and `crashed_fraction` (both `null` on Simple Spread), `changed_action_rate` (`null` if no car is attacked), and per episode `episode_returns`, `episode_crashes` and `episode_crashed_fractions` (both `null` on Simple Spread) and `episode_attacked_cars` (car indices from 0).
 
 With `--attack`, the results are also logged to TensorBoard in the same run folder, `<logdir>/attack_evaluation/<run-name>`:
 
@@ -136,8 +137,9 @@ With `--attack`, the results are also logged to TensorBoard in the same run fold
 |---|---|
 | `episode_reward` | Return of each episode. |
 | `episode_crashed` | 1 if any controlled car crashed in the episode, otherwise 0. Left out on Simple Spread. |
+| `episode_crashed_fraction` | Share of the controlled cars crashed at the end of the episode. Left out on Simple Spread. |
 | `reward_mean`, `reward_std` | Mean and standard deviation of the return. |
-| `crash_rate`, `changed_action_rate` | As above. `crash_rate` is left out on Simple Spread, `changed_action_rate` if no car is attacked. |
+| `crash_rate`, `crashed_fraction`, `changed_action_rate` | As above. `crash_rate` and `crashed_fraction` are left out on Simple Spread, `changed_action_rate` if no car is attacked. |
 
 The names start with the setting, e.g. `minbest/attacked_1/epsilon_0.075/episode_reward`, or `clean/` if no car is attacked. Each epsilon is logged when it is finished.
 
