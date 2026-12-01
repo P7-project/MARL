@@ -191,6 +191,38 @@ def test_pruner_waits_for_the_warmup_and_enough_finished_trials(tune) -> None:
     assert not _pruner(tune, early, warmup_steps=200)(99, -100.0)
 
 
+class _Status:
+    def __init__(self) -> None:
+        self.messages: list[str] = []
+
+    def update(self, message: str) -> None:
+        self.messages.append(message)
+
+
+def test_progress_tracker_reports_the_remaining_time(tune) -> None:
+    tracker = tune.ProgressTracker(total_steps=200)
+    status: _Status = _Status()
+    tracker.show_in(status)
+    assert tracker.estimated_remaining_time() is None
+    assert "0/200 steps done" in status.messages[-1]
+
+    tracker.step_done(100)
+    assert tracker.estimated_remaining_time() is not None
+    assert "100/200 steps done" in status.messages[-1]
+    assert "remaining" in status.messages[-1]
+
+
+def test_progress_tracker_drops_the_steps_of_a_stopped_trial(tune) -> None:
+    tracker = tune.ProgressTracker(total_steps=200)
+    tracker.step_done(40)
+    tracker.finish_run(40, 100, completed=False)  # the run stopped after 40 of its 100 steps
+
+    assert tracker.estimated_remaining_time() is not None
+    tracker.skip_steps(100)  # a second seed of the trial will not run
+    assert "40/40 steps done" in tracker.status_message()
+    assert tracker.estimated_remaining_time() is None
+
+
 def test_a_stopped_training_run_saves_no_checkpoint(tune, tmp_path) -> None:
     options: Namespace = _options(tune, tmp_path, "--total-steps", "200", "--warmup", "20")
     hyperparameters: dict = tune.suggest_hyperparameters(optuna.trial.FixedTrial(FIXED_PARAMS), "wocar_dqn")

@@ -49,6 +49,7 @@ import os
 import sys
 from argparse import Namespace
 from pathlib import Path
+from time import time
 from typing import Any, Sequence
 
 from optuna.trial import TrialState
@@ -56,6 +57,7 @@ from optuna.trial import TrialState
 import numpy as np
 import optuna
 from rich.console import Console
+from rich.status import Status
 from rich.table import Table
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -407,7 +409,70 @@ def _check_setup_unchanged(study: optuna.Study, options: Namespace) -> None:
         )
 
 
-def objective(trial: optuna.Trial, options: Namespace) -> float:
+class ProgressTracker:
+    """Reports how many training steps are left across the whole study."""
+
+    def __init__(self, total_steps: int) -> None:
+        self._total_steps: int = total_steps
+        self._steps_done: int = 0
+        self._start_time: float = time()
+        self._status: Status | None = None
+
+    def show_in(self, status: Status) -> None:
+        self._status = status
+        self._refresh()
+
+    def step_done(self, steps: int = 1) -> None:
+        self._steps_done += steps
+        self._refresh()
+
+    def skip_steps(self, steps: int) -> None:
+        """Drop steps that will not run, because a trial stopped early."""
+        self._total_steps -= steps
+        self._refresh()
+
+    def finish_run(self, steps_done: int, planned_steps: int, *, completed: bool) -> None:
+        """Account for the steps after the last finished episode of a training run."""
+        unreported: int = max(planned_steps - steps_done, 0)
+        if completed:
+            self.step_done(unreported)
+        else:
+            self.skip_steps(unreported)
+
+    def estimated_remaining_time(self) -> float | None:
+        """Seconds until all steps are done, or None if it can't be estimated yet."""
+        if self._total_steps <= self._steps_done or self._steps_done == 0:
+            return None
+        return self._seconds_per_step() * (self._total_steps - self._steps_done)
+
+    def status_message(self) -> str:
+        remaining: float | None = self.estimated_remaining_time()
+        message: str = f"[bold green]Running optuna: {self._steps_done}/{self._total_steps} steps done"
+        if remaining is not None:
+            message += f", ~{_format_duration(remaining)} remaining"
+        return message
+
+    def _seconds_per_step(self) -> float:
+        elapsed: float = time() - self._start_time
+        return elapsed / self._steps_done
+
+    def _refresh(self) -> None:
+        if self._status is not None:
+            self._status.update(self.status_message())
+
+
+def _format_duration(seconds: float) -> str:
+    total_seconds: int = max(0, int(seconds))
+    hours, remainder = divmod(total_seconds, 3600)
+    minutes, remaining_seconds = divmod(remainder, 60)
+    if hours:
+        return f"{hours}h {minutes:02d}m"
+    if minutes:
+        return f"{minutes}m {remaining_seconds:02d}s"
+    return f"{remaining_seconds}s"
+
+
+def objective(trial: optuna.Trial, options: Namespace, tracker: ProgressTracker | None = None) -> float:
     _check_setup_unchanged(trial.study, options)
     if options.tune_all:
         hyperparameters = suggest_full_wocar_hyperparameters(trial, options.base_training_args.total_steps)
@@ -415,7 +480,7 @@ def objective(trial: optuna.Trial, options: Namespace) -> float:
         hyperparameters = suggest_hyperparameters(trial, options.algorithm, tune_lr=options.tune_lr)
     clean_returns: list[float] = []
     run_folders: list[str] = []
-    for seed in options.seeds:
+    for run_index, seed in enumerate(options.seeds):
         args: Namespace = training_args_for(options, hyperparameters, trial.number, seed)
         run_folders.append(str(Path(args.logdir) / args.run_name))
         trial.set_user_attr("run_folders", run_folders)
@@ -425,19 +490,39 @@ def objective(trial: optuna.Trial, options: Namespace) -> float:
                 trial, seed, options.prune_every, options.prune_warmup_steps,
                 options.prune_min_trials, options.prune_percentile,
             )
+        episode_callback = pruner
+        steps_seen: int = 0
+        if tracker is not None:
+            def tracked_callback(step: int, episode_return: float) -> bool:
+                nonlocal steps_seen
+                tracker.step_done(step + 1 - steps_seen)
+                steps_seen = step + 1
+                return pruner is not None and pruner(step, episode_return)
+            episode_callback = tracked_callback
         try:
-            finished: bool = train_dqn(args, console, pruner)
+            finished: bool = train_dqn(args, console, episode_callback)
         except BaseException:
             _remove_empty_file(Path(args.save))  # the file reserved for the checkpoint
+            if tracker is not None:
+                tracker.finish_run(steps_seen, args.total_steps, completed=False)
+                _skip_unstarted_runs(tracker, options, args.total_steps, run_index)
             raise
+        if tracker is not None:
+            tracker.finish_run(steps_seen, args.total_steps, completed=finished)
         if not finished:
             _remove_empty_file(Path(args.save))
             trial.set_user_attr("pruned_at", {"seed": seed, "step": pruner.pruned_at})
+            if tracker is not None:
+                _skip_unstarted_runs(tracker, options, args.total_steps, run_index)
             raise optuna.TrialPruned(f"clean training return fell behind at step {pruner.pruned_at} (seed {seed})")
         clean_returns.append(evaluate_checkpoint(options, args))
         trial.set_user_attr("clean_returns", clean_returns)
     write_trial_config(options, hyperparameters, trial.number)
     return float(np.mean(clean_returns))
+
+
+def _skip_unstarted_runs(tracker: ProgressTracker, options: Namespace, steps_per_run: int, run_index: int) -> None:
+    tracker.skip_steps((len(options.seeds) - run_index - 1) * steps_per_run)
 
 
 def trial_config_path(options: Namespace, trial_number: int) -> Path:
@@ -520,14 +605,18 @@ def _short(value: Any) -> str:
 
 def main(argv: Sequence[str] | None = None) -> None:
     options: Namespace = parse_options(argv)
+    total_steps: int = options.base_training_args.total_steps * len(options.seeds) * options.n_trials
+    tracker: ProgressTracker = ProgressTracker(total_steps)
     study: optuna.Study = create_study(options)
     console.print(f"Study {options.study_name!r}, trial runs in {study_folder(options)}")
-    study.optimize(
-        lambda trial: objective(trial, options),
-        n_trials=options.n_trials,
-        timeout=options.timeout,
-        catch=(Exception,),  # a failed trial is stored as FAIL with its error; the worker goes on
-    )
+    with console.status(tracker.status_message()) as status:
+        tracker.show_in(status)
+        study.optimize(
+            lambda trial: objective(trial, options, tracker),
+            n_trials=options.n_trials,
+            timeout=options.timeout,
+            catch=(Exception,),
+        )
     print_best_trials(study, options)
 
 
