@@ -1,9 +1,10 @@
 {
   "update_function": "wocar_dqn",
-  "env": "highway",
-  "agents": 3,
+  "env": "intersection",
+  "episode_ending": "per_car",
+  "agents": 2,
   "reward": "team",
-  "team_weight": 0.25,
+  "team_weight": 0,
   "seed": 0,
   "total_steps": 200000,
   "warmup": 5000,

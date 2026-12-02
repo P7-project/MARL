@@ -3,19 +3,31 @@
 A config file is a JSON object that sets the arguments of `scripts/train.py`.
 It replaces a long command line and keeps the settings of an experiment in one place.
 
+## Files
+
+All highway and intersection configs use per-car episode ending and individual rewards (`reward: team` with `team_weight: 0`, so each agent learns only from its own reward).
+
+| File | Mode | Environment |
+|---|---|---|
+| `dqn_highway_individual_per_car.json` | `dqn` (vanilla MARL DQN baseline) | highway, 3 agents |
+| `wocar_dqn_highway_individual_per_car.json` | `wocar_dqn` | highway, 3 agents |
+| `dqn_intersection_individual_per_car.json` | `dqn` (vanilla MARL DQN baseline) | intersection, 2 agents |
+| `wocar_dqn_intersection_individual_per_car.json` | `wocar_dqn` | intersection, 2 agents |
+| `wocar_dqn_simple_spread_3agents_1M.json` | `wocar_dqn` | Simple Spread, 3 agents |
+
 ## How to use
 
 Run from the repository root:
 
 ```bash
-uv run scripts/train.py --config configs/wocar_dqn_highway_indvidual.json
+uv run scripts/train.py --config configs/wocar_dqn_highway_individual_per_car.json
 ```
 
 - Values in the file replace the defaults of `build_parser` in `scripts/train.py`.
 - Flags given on the command line override the file. For a short test run of the example:
 
   ```bash
-  uv run scripts/train.py --config configs/wocar_dqn_highway_indvidual.json --total-steps 6000 --warmup 500
+  uv run scripts/train.py --config configs/wocar_dqn_highway_individual_per_car.json --total-steps 6000 --warmup 500
   ```
 
 - Keys are the argparse dest names: the flag without the leading `--`, with `-` replaced by `_`.
@@ -30,7 +42,7 @@ uv run scripts/train.py --config configs/wocar_dqn_highway_indvidual.json
 
 ## How to make a new config
 
-1. Copy the example: `cp configs/wocar_dqn_highway_indvidual.json configs/<new_name>.json`.
+1. Copy the example: `cp configs/wocar_dqn_highway_individual_per_car.json configs/<new_name>.json`.
 2. Change the values you need, and add keys from the table below. Keys you leave out keep their default.
 3. Use one file per experiment, named after what it runs (mode, environment, the setting that differs).
 
@@ -52,6 +64,7 @@ Defaults are the `build_parser` defaults (see also `scripts/train.md`).
 | `run_name` | Sub-directory name inside `logdir`. Every run gets its own new folder: if `<logdir>/<run_name>` already exists (same-second start or a reused name), `_2`, `_3`, ... is appended; the final name is printed at launch. | str | `null` (becomes `<update_function>_<day>_<HH-MM-SS>`) | all |
 | `agents` | Number of controlled vehicles. | int | 3 | mappo, wocar_dqn, dqn |
 | `reward` | Reward function for the multi-agent environments (`marl.reward_funcs`). | keys of `REWARD_FUNCTIONS` in `src/marl/reward_funcs.py` | `team` | mappo, wocar_dqn, dqn |
+| `episode_ending` | How a highway episode ends; applies to highway only. `fleet`: any crash ends it for every car. `per_car`: a crashed car stops on its own (it stays on the road as a stopped obstacle) and the episode ends when all cars are done or at the time limit. Intersection always ends per car and rejects `fleet`; `simple_spread` rejects any value; `mappo` rejects `per_car`. | `fleet`, `per_car`, or `null` | `null` (fleet for highway, per car for intersection) | wocar_dqn, dqn |
 | `team_weight` | Weight of the teammates' mean reward in each agent's reward, in [0, 1]. Only used by `reward: team`. | float or `null` | `null` (0.25 for highway, 0.1 for intersection) | mappo, wocar_dqn, dqn |
 | `render` | Show the current policy in a separate window while training. | bool | `false` | mappo, wocar_dqn, dqn |
 | `render_fps` | Frames per second of the render process. | float | 15.0 | mappo, wocar_dqn, dqn |

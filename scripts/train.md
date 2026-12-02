@@ -61,6 +61,14 @@ uv run scripts/train.py --update-function wocar_dqn --env intersection \
     --agents 2 --total-steps 5000 --warmup 500 --render
 ```
 
+The paper experiments run from config files in `configs/` (per-car ending, individual rewards), e.g. `uv run scripts/train.py --config configs/wocar_dqn_highway_individual_per_car.json`. The five files:
+
+- `configs/dqn_highway_individual_per_car.json`: vanilla DQN, highway, 3 agents.
+- `configs/wocar_dqn_highway_individual_per_car.json`: WocaR-DQN, highway, 3 agents.
+- `configs/dqn_intersection_individual_per_car.json`: vanilla DQN, intersection, 2 agents.
+- `configs/wocar_dqn_intersection_individual_per_car.json`: WocaR-DQN, intersection, 2 agents.
+- `configs/wocar_dqn_simple_spread_3agents_1M.json`: WocaR-DQN, Simple Spread, 3 agents.
+
 ## Which arguments each mode reads
 
 | Argument group | `mappo` | `wocar_ppo` | `wocar_dqn` |
@@ -137,10 +145,11 @@ Both ramps start at step 0 and end at `--total-steps`. That window is our choice
 
 Defaults are placeholders, not paper values, unless the row says so.
 
-`dqn` (vanilla DQN) reads `--env`, `--hidden`, `--tau`, `--double-dqn`, `--lr`, `--buffer-size`, `--warmup`, `--batch-size` and `--explore-*` the same way, for its single network `Q` and target `Q'`. Example: `uv run scripts/train.py --config configs/dqn_highway_individual.json`.
+`dqn` (vanilla DQN) reads `--env`, `--hidden`, `--tau`, `--double-dqn`, `--lr`, `--buffer-size`, `--warmup`, `--batch-size` and `--explore-*` the same way, for its single network `Q` and target `Q'`. Example: `uv run scripts/train.py --config configs/dqn_highway_individual_per_car.json`.
 
 | Argument | Default | Meaning |
 |---|---|---|
+| `--episode-ending` | None | How a highway episode ends; applies to highway only. `fleet`: any crash ends it for every car. `per_car`: a crashed car stops on its own (it stays on the road as a stopped obstacle, and stores no more transitions or reward), and the episode ends when all cars are done or at the time limit. None gives fleet for highway; intersection always ends per car and rejects `fleet`; Simple Spread has no cars and rejects any value. `mappo` rejects `per_car`. Saved in the checkpoint as `episode_ending` (`null` for Simple Spread). Also read by `dqn`. |
 | `--hidden` | 64 | Width of `Q_v`, `Q_phi` and `Q_r`. |
 | `--reward-scale` | per environment | Factor on the rewards the DQN modes learn from; must be positive. Defaults: 0.1 for Simple Spread, 1 otherwise. Logged and evaluated returns stay unscaled. Also read by `dqn`. |
 | `--regularizer-margin` | 1 | Margin `c` of the regularizer hinge (official `hinge_c`). |
@@ -169,7 +178,7 @@ With 3 agents, updates begin well before ε starts ramping.
 ## Outputs
 
 - Checkpoint at `--save`. `mappo` and `wocar_ppo` save actor and critic state dicts. `wocar_dqn` saves the `Q_r` state dict, which is the acting network; `dqn` saves its `Q` state dict under the key `q`.
-- TensorBoard logs in `<logdir>/<run-name>`: `episode/return`, losses, and for WocaR runs `woca/epsilon` and `woca/kappa_wst`. Vanilla DQN (`dqn`) logs its loss as `dqn/td_loss`.
+- TensorBoard logs in `<logdir>/<run-name>`: `episode/return`, `episode/crashed_fraction` (WocaR-DQN and DQN: share of the controlled cars crashed at the end of the episode), losses, and for WocaR runs `woca/epsilon` and `woca/kappa_wst`. Vanilla DQN (`dqn`) logs its loss as `dqn/td_loss`.
 
 ```bash
 uv run tensorboard --logdir runs

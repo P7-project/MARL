@@ -9,7 +9,7 @@ from config_argument_parser import ConfigArgumentParser
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from marl.env import DEFAULT_ENV_NAME, ENV_NAMES
+from marl.env import DEFAULT_ENV_NAME, ENV_NAMES, EpisodeEnding
 from marl.rendering import add_render_arguments
 from marl.reward_funcs import REWARD_FUNCTIONS
 from marl.training.trainer import train
@@ -108,6 +108,15 @@ def build_parser() -> ConfigArgumentParser:
         help=(
             "Factor on the rewards the DQN modes learn from; logged and evaluated returns "
             "stay unscaled (default: 0.1 for simple_spread, 1 otherwise)"
+        ),
+    )
+    parser.add_argument(
+        "--episode-ending",
+        choices=[ending.value for ending in EpisodeEnding],
+        default=None,
+        help=(
+            "How a highway episode ends: fleet = any crash ends it for every car (default), "
+            "per_car = each car stops on its own crash. Intersection always ends per car."
         ),
     )
     parser.add_argument("--hidden", type=int, default=64)  # width of the three Q-networks

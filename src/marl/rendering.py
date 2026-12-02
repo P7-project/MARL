@@ -21,6 +21,7 @@ class StepResult(NamedTuple):
     finished: bool
     reward: float
     crashed: bool | None = None  # None when the env has no crash notion
+    crashed_fraction: float | None = None  # share of controlled cars crashed so far; None if not reported
 
 
 class PolicyPlayer(ABC):
