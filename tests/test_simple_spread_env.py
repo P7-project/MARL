@@ -192,6 +192,18 @@ def test_mappo_rejects_the_dqn_only_intersection_env() -> None:
         trainer.train(args)
 
 
+def test_mappo_rejects_the_per_car_episode_ending() -> None:
+    args = build_parser().parse(["--update-function", "mappo", "--episode-ending", "per_car"])
+    with pytest.raises(ValueError, match="episode_ending per_car is not supported"):
+        trainer.train(args)
+
+
+@pytest.mark.parametrize("episode_ending", ["fleet", "per_car"])
+def test_simple_spread_rejects_any_episode_ending(episode_ending: str) -> None:
+    with pytest.raises(ValueError, match="simple_spread has no cars"):
+        make_env(N_AGENTS, name="simple_spread", episode_ending=episode_ending)
+
+
 def test_dqn_still_accepts_the_legacy_namespace_field(monkeypatch: pytest.MonkeyPatch) -> None:
     args = build_parser().parse([])
     del args.env
@@ -207,6 +219,7 @@ def test_dqn_still_accepts_the_legacy_namespace_field(monkeypatch: pytest.Monkey
         name="intersection",
         reward_function=args.reward,
         team_weight=args.team_weight,
+        episode_ending=None,
     )
 
 
@@ -221,6 +234,7 @@ def _record_env_names(monkeypatch: pytest.MonkeyPatch, module: object) -> list[s
         reward_function: str = "team",
         team_weight: float | None = None,
         render_agents: int | None = None,
+        episode_ending: str | None = None,
     ) -> gym.Env:
         names.append(name)
         return make_env(n_agents, name=name)
@@ -324,6 +338,7 @@ def test_simple_spread_checkpoint_trains_and_plays_back(
     if update_function != "mappo":
         assert checkpoint["dqn_env"] == "simple_spread"
         assert checkpoint["reward_function"] is None  # Simple Spread has no reward options
+        assert checkpoint["episode_ending"] is None  # Simple Spread has no cars
     steps, result = _play_one_episode(evaluator._build_player(str(checkpoint_path)))
     assert steps == SIMPLE_SPREAD_MAX_CYCLES
     assert result.crashed is None

@@ -13,6 +13,7 @@ from torch.utils.tensorboard import SummaryWriter
 from ..env import (
     ENV_SPECS,
     LEGACY_ENV_NAME,
+    EpisodeEnding,
     any_vehicle_crashed,
     build_actor_obs,
     flatten_obs,
@@ -42,6 +43,11 @@ def train(args: Namespace) -> None:
         )  # MAPPO's rollout ends the episode for all agents at once
         if env_name not in mappo_env_names:
             raise ValueError(f"MAPPO supports {mappo_env_names}, got {env_name!r}")
+        if getattr(args, "episode_ending", None) == EpisodeEnding.PER_CAR:
+            raise ValueError(
+                "MAPPO's rollout ends the episode for all agents at once; "
+                "episode_ending per_car is not supported"
+            )
         env = make_env(
             n_agents,
             name=env_name,

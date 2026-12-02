@@ -1,6 +1,7 @@
 from argparse import Namespace
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 from rich.console import Console
@@ -9,7 +10,9 @@ from torch import Tensor, nn
 from src.marl.vanilla_dqn import VanillaDQNConfig, VanillaDQNTrainer
 from src.marl.woca_r_rl.dqn import (
     Batch,
+    ReplayBuffer,
     WocaRDQNTrainer,
+    _add_alive_transitions,
     _build_robust_q,
     _build_trainer,
     build_dqn_player,
@@ -143,10 +146,71 @@ def test_short_dqn_training_saves_a_checkpoint_that_loads(tmp_path: Path) -> Non
     assert checkpoint["algorithm"] == "dqn"
     assert "q" in checkpoint
     assert "robust_q" not in checkpoint
+    assert checkpoint["episode_ending"] == "fleet"
     player = build_dqn_player(checkpoint, render=False)
     player.start_episode(seed=0)
     player.step()
     player.close()
+
+
+def test_checkpoint_saves_the_requested_episode_ending(tmp_path: Path) -> None:
+    save: Path = tmp_path / "model.pt"
+    args: Namespace = _train_args(tmp_path, save)
+    args.episode_ending = "per_car"
+
+    train_dqn(args, Console(quiet=True))
+
+    checkpoint: dict = torch.load(save)
+    assert checkpoint["episode_ending"] == "per_car"
+    player = build_dqn_player(checkpoint, render=False)
+    assert player._env.unwrapped.config["episode_ending"] == "per_car"
+    player.close()
+
+
+def test_checkpoint_without_episode_ending_loads_with_fleet_ending() -> None:
+    checkpoint: dict = {
+        "algorithm": "dqn",
+        "q": _build_robust_q(25 + 2, 5, HIDDEN, DEVICE).state_dict(),
+        "n_agents": 2,
+        "obs_dim": 25,
+        "n_actions": 5,
+        "hidden": HIDDEN,
+        "dqn_env": "highway",
+    }
+    player = build_dqn_player(checkpoint, render=False)
+    assert player._env.unwrapped.config["episode_ending"] == "fleet"
+    player.start_episode(seed=0)
+    player.step()
+    player.close()
+
+
+# --------------------------------------------------------------------------- #
+# _add_alive_transitions
+# --------------------------------------------------------------------------- #
+
+
+def test_dead_car_stores_its_terminal_transition_once_and_then_nothing() -> None:
+    buffer = ReplayBuffer(10, STATE_DIM, DEVICE)
+    states: Tensor = torch.arange(3 * STATE_DIM, dtype=torch.float32).reshape(3, STATE_DIM)
+    next_states: Tensor = states + 100
+    rewards = np.array([-1.0, 0.5, 0.7], dtype=np.float32)
+    alive = np.ones(3, dtype=np.bool_)
+
+    alive = _add_alive_transitions(
+        buffer, alive, states, [0, 1, 2], rewards, next_states, np.array([True, False, False])
+    )
+    assert alive.tolist() == [False, True, True]
+    assert len(buffer) == 3
+    assert buffer._terminated[:3].tolist() == [1.0, 0.0, 0.0]
+    assert buffer._rewards[0] == -1.0
+
+    alive = _add_alive_transitions(
+        buffer, alive, states, [0, 1, 2], rewards, next_states, np.array([True, False, False])
+    )
+    assert alive.tolist() == [False, True, True]
+    assert len(buffer) == 5  # car 0 stored nothing
+    assert torch.equal(buffer._states[3:5], states[1:])
+    assert buffer._terminated[:5].tolist() == [1.0, 0.0, 0.0, 0.0, 0.0]
 
 
 # --------------------------------------------------------------------------- #

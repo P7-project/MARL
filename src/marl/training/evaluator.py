@@ -62,6 +62,7 @@ def _builder_for(algorithm: str) -> Callable[[dict], PolicyPlayer]:
 class EpisodeResult(NamedTuple):
     episode_return: float
     crashed: bool | None  # None for envs without vehicles (MPE2)
+    crashed_fraction: float | None  # share of the cars crashed at the end of the episode; None if not reported
     attacked_cars: list[int]
     attacked_decisions: int
     changed_decisions: int
@@ -95,6 +96,7 @@ def evaluate_attacked(args: Namespace) -> dict:
             "epsilons": epsilons,
             "episodes": args.eval_episodes,
             "seed": args.seed,
+            "episode_ending": checkpoint.get("episode_ending"),
         },
         "results": [],
     }
@@ -188,7 +190,9 @@ def _run_attacked_episode(
         episode_return += result.reward
         if result.crashed is not None:
             crashed = bool(crashed) or result.crashed
-    return EpisodeResult(episode_return, crashed, attacked_cars, *player.attack_counts)
+    return EpisodeResult(
+        episode_return, crashed, result.crashed_fraction, attacked_cars, *player.attack_counts
+    )
 
 
 def _summarize(epsilon: float, episodes: list[EpisodeResult]) -> dict:
@@ -196,16 +200,22 @@ def _summarize(epsilon: float, episodes: list[EpisodeResult]) -> dict:
     returns: list[float] = [episode.episode_return for episode in episodes]
     crashes: list[bool | None] = [episode.crashed for episode in episodes]
     has_crashes: bool = all(crashed is not None for crashed in crashes)
+    crashed_fractions: list[float | None] = [episode.crashed_fraction for episode in episodes]
+    has_fractions: bool = all(fraction is not None for fraction in crashed_fractions)
     attacked: int = sum(episode.attacked_decisions for episode in episodes)
     changed: int = sum(episode.changed_decisions for episode in episodes)
     return {
         "epsilon": epsilon,
         "return_mean": float(np.mean(returns)),
         "return_std": float(np.std(returns)),
+        # episodes with at least one crash
         "crash_rate": float(np.mean(crashes)) if has_crashes else None,
+        # mean share of crashed cars
+        "crashed_fraction": float(np.mean(crashed_fractions)) if has_fractions else None,
         "changed_action_rate": changed / attacked if attacked > 0 else None,
         "episode_returns": returns,
         "episode_crashes": crashes,
+        "episode_crashed_fractions": crashed_fractions,
         "episode_attacked_cars": [episode.attacked_cars for episode in episodes],
     }
 
@@ -215,9 +225,12 @@ def _print_result(result: dict, attacked_agents: int, n_agents: int) -> None:
     changed_text: str = "n/a" if changed is None else f"{changed:.3f}"
     crash_rate: float | None = result["crash_rate"]
     crash_text: str = "n/a" if crash_rate is None else f"{crash_rate:.3f}"
+    fraction: float | None = result["crashed_fraction"]
+    fraction_text: str = "n/a" if fraction is None else f"{fraction:.3f}"
     print(
         f"attacked={attacked_agents}/{n_agents}, eps={result['epsilon']:g}: "
         f"return={result['return_mean']:.2f} +/- {result['return_std']:.2f}, "
-        f"crash_rate={crash_text}, changed_actions={changed_text}",
+        f"crash_rate={crash_text}, crashed_fraction={fraction_text}, "
+        f"changed_actions={changed_text}",
         flush=True,
     )
