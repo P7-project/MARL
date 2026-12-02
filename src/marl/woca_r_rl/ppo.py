@@ -48,6 +48,7 @@ import torch
 from auto_LiRPA import BoundedModule, BoundedTensor
 from auto_LiRPA.perturbations import PerturbationLpNorm
 from gymnasium import spaces
+from rich.console import Console
 from torch import Tensor, nn
 from torch.optim import Optimizer
 from torch.utils.tensorboard import SummaryWriter
@@ -55,6 +56,7 @@ from torch.utils.tensorboard import SummaryWriter
 from ..mappo import compute_gae
 from ..models import Critic, GaussianActor, mlp
 from ..rendering import PolicyPlayer, StepResult, Weights
+from ..training.progress import ProgressTracker
 
 
 class ActionBox(NamedTuple):
@@ -593,12 +595,16 @@ def train_ppo(args: Namespace) -> None:
     finished_returns: list[float] = []
     steps_done: int = 0
     iteration: int = 0
+    tracker: ProgressTracker = ProgressTracker(args.total_steps, prefix="Training WocaR-PPO")
+    console: Console = Console()
 
     while steps_done < args.total_steps:
-        buf, obs, episode_return, steps_done = _collect_rollout(
-            env, actor, critic, obs, action_space.low, action_space.high, episode_return, finished_returns,
-            steps_done, args, device, writer,
-        )
+        with console.status(tracker.status_message()) as training_status:
+            tracker.show_in(training_status)
+            buf, obs, episode_return, steps_done = _collect_rollout(
+                env, actor, critic, obs, action_space.low, action_space.high, episode_return, finished_returns,
+                steps_done, args, device, writer, tracker,
+            )
 
         with torch.no_grad():
             last_value: float = critic(_to_batch(obs, device)).item()
@@ -651,6 +657,7 @@ def _collect_rollout(
     args: Namespace,
     device: torch.device,
     writer: SummaryWriter,
+    tracker: ProgressTracker | None = None,
 ) -> tuple[dict[str, list], np.ndarray, float, int]:
     buf: dict[str, list] = {
         key: []
@@ -696,6 +703,8 @@ def _collect_rollout(
 
         episode_return += float(reward)
         steps_done += 1
+        if tracker is not None:
+            tracker.step_done()
 
         if done:
             finished_returns.append(episode_return)

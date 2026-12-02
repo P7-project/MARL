@@ -68,6 +68,7 @@ from ..env import (
     flatten_obs,
     make_env,
 )
+from ..training.progress import ProgressTracker
 
 from functools import partial
 
@@ -531,10 +532,11 @@ def train_dqn(
         alive: np.ndarray = np.ones(n_agents, dtype=np.bool_)
         stopped: bool = False  # set by episode_callback
 
+    tracker = ProgressTracker(args.total_steps, prefix=f"Training {label}")
     try:
-        with console.status(f"[bold green]Training {label} (0/{args.total_steps})...") as training_status:
+        with console.status(tracker.status_message()) as training_status:
+            tracker.show_in(training_status)
             for step in range(args.total_steps):
-                training_status.update(f"[bold green]Training {label} ({step}/{args.total_steps})...")
                 actor_obs: Tensor = _to_tensor(build_actor_obs(obs, n_agents), device)  # [n_agents, input_dim]
                 actions: list[int] = _select_actions(trainer, actor_obs, _exploration_probability(step, args))
 
@@ -597,6 +599,8 @@ def train_dqn(
                         for name, value in metrics._asdict().items():
                           if np.isfinite(value):
                               writer.add_scalar(f"{log_prefix}/{name}", value, step)
+
+                tracker.step_done()
 
                 if renderer is not None:
                     renderer.publish_if_due(step, policy_weights)
