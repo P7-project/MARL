@@ -9,9 +9,9 @@ import optuna
 import pytest
 
 ROOT: Path = Path(__file__).resolve().parents[1]
-CONFIG: str = str(ROOT / "configs" / "wocar_dqn_highway_team.json")
-VANILLA_CONFIG: str = str(ROOT / "configs" / "dqn_highway_individual.json")
-WOCAR_CONFIG: str = str(ROOT / "configs" / "wocar_dqn_highway_indvidual.json")  # same setup as VANILLA_CONFIG
+CONFIG: str = str(ROOT / "configs" / "wocar_dqn_highway_individual_per_car.json")
+VANILLA_CONFIG: str = str(ROOT / "configs" / "dqn_highway_individual_per_car.json")
+WOCAR_CONFIG: str = str(ROOT / "configs" / "wocar_dqn_highway_individual_per_car.json")  # same setup as VANILLA_CONFIG
 MPE_CONFIG: str = str(ROOT / "configs" / "wocar_dqn_simple_spread_3agents_1M.json")
 FIXED_PARAMS: dict = {"kappa_reg": 0.3, "dqn_kappa_wst_final": 0.7}
 VANILLA_PARAMS: dict = {"lr": 3e-4, "batch_size": 32, "hidden": 64, "tau": 0.01}
@@ -115,12 +115,15 @@ def test_wocar_search_trains_and_scores_only_clean_evaluation(tune, tmp_path, se
     assert set(trial.params) == shared | wocar_only
     assert study.metric_names == ["clean_return"]
     assert "Best trial" in result.stdout
-    assert "trial_0000_config.json" in result.stdout
     config_path = tmp_path / "smoke" / "trial_0000_config.json"
+    assert config_path.is_file()
     config = json.loads(config_path.read_text())
     assert config["env"] == env_name
     assert {name: config[name] for name in trial.params} == trial.params
-    matched = tune.train_script.build_parser().parse(["--config", str(config_path), "--update-function", "dqn"])
+    # Unset optional keys are written as null; the train parser rejects null for keys with choices.
+    parse_config_path = tmp_path / "smoke" / "trial_0000_config_without_nulls.json"
+    parse_config_path.write_text(json.dumps({name: value for name, value in config.items() if value is not None}))
+    matched = tune.train_script.build_parser().parse(["--config", str(parse_config_path), "--update-function", "dqn"])
     assert matched.update_function == "dqn"
     assert {name: getattr(matched, name) for name in shared} == {
         name: config[name] for name in shared

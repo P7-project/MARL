@@ -529,6 +529,7 @@ def train_dqn(
         episode_return: float = 0.0
         # Cars that have not terminated yet this episode; only they store transitions.
         alive: np.ndarray = np.ones(n_agents, dtype=np.bool_)
+        stopped: bool = False  # set by episode_callback
 
     try:
         with console.status(f"[bold green]Training {label} (0/{args.total_steps})...") as training_status:
@@ -557,35 +558,37 @@ def train_dqn(
                         f"got {agent_terminated.size}"
                     )
 
-            next_obs = flatten_obs(next_obs)
-            # Built before any reset, so it is the real next observation.
-            next_actor_obs: Tensor = _to_tensor(build_actor_obs(next_obs, n_agents), device)
+                next_obs = flatten_obs(next_obs)
+                # Built before any reset, so it is the real next observation.
+                next_actor_obs: Tensor = _to_tensor(build_actor_obs(next_obs, n_agents), device)
 
-            # Mask from the start of the step: a car's own crash reward counts, later rewards do not.
-            # Unscaled, as in evaluation.
-            episode_return += float((agent_rewards * alive).mean())
-            alive = _add_alive_transitions(
-                buffer,
-                alive,
-                actor_obs,
-                actions,
-                agent_rewards,
-                next_actor_obs,
-                agent_terminated,
-                reward_scale=args.reward_scale,
-            )
-            episode_done: bool = not alive.any() or bool(
-                np.asarray(truncated, dtype=np.bool_).any()
-            )
-            if episode_done:
-                writer.add_scalar("episode/return", episode_return, step)
-                crashed_fraction: float | None = crashed_vehicle_fraction(env)
-                if crashed_fraction is not None:  # envs without vehicles (MPE2) have none
-                    writer.add_scalar("episode/crashed_fraction", crashed_fraction, step)
-                episode_return = 0.0
-                alive = np.ones(n_agents, dtype=np.bool_)
-                next_obs = flatten_obs(env.reset()[0])
-            obs = next_obs
+                # Mask from the start of the step: a car's own crash reward counts, later rewards do not.
+                # Unscaled, as in evaluation.
+                episode_return += float((agent_rewards * alive).mean())
+                alive = _add_alive_transitions(
+                    buffer,
+                    alive,
+                    actor_obs,
+                    actions,
+                    agent_rewards,
+                    next_actor_obs,
+                    agent_terminated,
+                    reward_scale=args.reward_scale,
+                )
+                episode_done: bool = not alive.any() or bool(
+                    np.asarray(truncated, dtype=np.bool_).any()
+                )
+                if episode_done:
+                    writer.add_scalar("episode/return", episode_return, step)
+                    crashed_fraction: float | None = crashed_vehicle_fraction(env)
+                    if crashed_fraction is not None:  # envs without vehicles (MPE2) have none
+                        writer.add_scalar("episode/crashed_fraction", crashed_fraction, step)
+                    if episode_callback is not None:
+                        stopped = episode_callback(step, episode_return)
+                    episode_return = 0.0
+                    alive = np.ones(n_agents, dtype=np.bool_)
+                    next_obs = flatten_obs(env.reset()[0])
+                obs = next_obs
 
                 if len(buffer) >= args.warmup:
                     batch: Batch = buffer.sample(args.batch_size)
@@ -600,31 +603,33 @@ def train_dqn(
                 if stopped:
                     break
 
-    with console.status(f"[bold green]Saving {label}..."):
-        if args.save:
-            torch.save(
-                {
-                    "algorithm": str(algorithm),
-                    WEIGHTS_KEY[algorithm]: policy_weights(),
-                    "n_agents": n_agents,
-                    "obs_dim": obs_dim,
-                    "n_actions": n_actions,
-                    "hidden": args.hidden,
-                    ENV_CHECKPOINT_KEY: env_name,
-                    LEGACY_ENV_CHECKPOINT_KEY: env_name,
-                    "args": _plain_args(args),
-                    "reward_function": _reward_function_label(env_name, args.reward),
-                    "team_weight": _team_weight(env),
-                    "episode_ending": _episode_ending(env),
-                },
-                args.save,
-            )
+        with console.status(f"[bold green]Saving {label}..."):
+            if args.save and not stopped:
+                torch.save(
+                    {
+                        "algorithm": str(algorithm),
+                        WEIGHTS_KEY[algorithm]: policy_weights(),
+                        "n_agents": n_agents,
+                        "obs_dim": obs_dim,
+                        "n_actions": n_actions,
+                        "hidden": args.hidden,
+                        ENV_CHECKPOINT_KEY: env_name,
+                        LEGACY_ENV_CHECKPOINT_KEY: env_name,
+                        "args": _plain_args(args),
+                        "reward_function": _reward_function_label(env_name, args.reward),
+                        "team_weight": _team_weight(env),
+                        "episode_ending": _episode_ending(env),
+                    },
+                    args.save,
+                )
 
-    with console.status("[bold green]Cleaning up..."):
-        if renderer is not None:
-            renderer.close()
-        writer.close()
-        env.close()
+    finally:  # also after an exception, so a tuning worker that goes on leaks nothing
+        with console.status("[bold green]Cleaning up..."):
+            if renderer is not None:
+                renderer.close()
+            writer.close()
+            env.close()
+    return not stopped
 
 
 def _reward_scale(env_name: str, requested: float | None) -> float:
