@@ -24,6 +24,7 @@ from ..models import Actor, Critic
 from functools import partial
 
 from ..rendering import AsyncPolicyRenderer, PolicyPlayer, StepResult, Weights, create_renderer
+from .progress import ProgressTracker
 
 
 console = Console()
@@ -94,18 +95,15 @@ def train(args: Namespace) -> None:
         writer = SummaryWriter(f"{args.logdir}/{run_name}")
         writer.add_text("hparams", "\n".join(f"{k}: {v}" for k, v in vars(args).items()))
 
+    tracker: ProgressTracker = ProgressTracker(args.total_steps, prefix="Training MAPPO")
     while steps_done < args.total_steps:
-        with console.status(
-            f"Training ({steps_done}/{args.total_steps} steps, "
-            f"{len(finished_returns)} episodes, {iteration} iterations)..."
-        ):
+        with console.status(tracker.status_message()):
             buf: dict[str, list[np.ndarray | float]] = {
                 key: [] for key in ("aobs", "state", "act", "logp", "rew", "done", "val")
             }
 
             with Live(console=console, refresh_per_second=0.1) as rollout_live:
-                for rollout_step in range(args.rollout):
-                    rollout_live.update(f"Rollout ({rollout_step}/{args.rollout})...")
+                for _ in range(args.rollout):
                     actor_obs = build_actor_obs(obs, n_agents)
                     state = obs.reshape(-1)
 
@@ -140,7 +138,8 @@ def train(args: Namespace) -> None:
 
                     episode_return += reward
                     steps_done += 1
-                    
+                    tracker.step_done()
+                    rollout_live.update(tracker.status_message())
 
                     if done:
                         finished_returns.append(episode_return)
