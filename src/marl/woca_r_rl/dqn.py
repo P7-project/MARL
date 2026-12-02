@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import exp
-from typing import Any, Literal, NamedTuple, Optional
+from typing import Any, Callable, Literal, NamedTuple, Optional
 
 from gymnasium import spaces
 from rich.console import Console
@@ -444,7 +444,17 @@ class SARegularizer:
         return torch.clamp(-worst_margin, min=-self._margin)
 
 
-def train_dqn(args: Namespace, console: Console) -> None:
+def train_dqn(
+    args: Namespace,
+    console: Console,
+    episode_callback: Callable[[int, float], bool] | None = None,
+) -> bool:
+    """Train WocaR-DQN or vanilla DQN and save the checkpoint to args.save.
+
+    episode_callback, if given, is called after every finished training episode with
+    the step and the episode's mean return over the agents. Returning True stops training
+    early without saving a checkpoint. Returns True if training ran to the end.
+    """
     algorithm: str = getattr(args, "update_function", Algorithm.WOCAR_DQN.value)
     is_vanilla: bool = algorithm == Algorithm.DQN
     label: str = "vanilla DQN" if is_vanilla else "WocaR-DQN"
@@ -519,99 +529,107 @@ def train_dqn(args: Namespace, console: Console) -> None:
         episode_return: float = 0.0
         # Cars that have not terminated yet this episode; only they store transitions.
         alive: np.ndarray = np.ones(n_agents, dtype=np.bool_)
+        stopped: bool = False  # set by episode_callback
 
-    with console.status(f"[bold green]Training {label} (0/{args.total_steps})...") as training_status:
-        for step in range(args.total_steps):
-            training_status.update(f"[bold green]Training {label} ({step}/{args.total_steps})...")
-            actor_obs: Tensor = _to_tensor(build_actor_obs(obs, n_agents), device)  # [n_agents, input_dim]
-            actions: list[int] = _select_actions(trainer, actor_obs, _exploration_probability(step, args))
+    try:
+        with console.status(f"[bold green]Training {label} (0/{args.total_steps})...") as training_status:
+            for step in range(args.total_steps):
+                training_status.update(f"[bold green]Training {label} ({step}/{args.total_steps})...")
+                actor_obs: Tensor = _to_tensor(build_actor_obs(obs, n_agents), device)  # [n_agents, input_dim]
+                actions: list[int] = _select_actions(trainer, actor_obs, _exploration_probability(step, args))
 
-            next_obs, reward, terminated, truncated, _info = env.step(tuple(actions))
-            agent_rewards: np.ndarray = np.asarray(reward, dtype=np.float32).reshape(-1)
-            if agent_rewards.size == 1:
-                agent_rewards = np.full(n_agents, agent_rewards.item(), dtype=np.float32)
-            elif agent_rewards.size != n_agents:
-                raise ValueError(
-                    f"Expected 1 or {n_agents} rewards, got {agent_rewards.size}"
+                next_obs, reward, terminated, truncated, _info = env.step(tuple(actions))
+                agent_rewards: np.ndarray = np.asarray(reward, dtype=np.float32).reshape(-1)
+                if agent_rewards.size == 1:
+                    agent_rewards = np.full(n_agents, agent_rewards.item(), dtype=np.float32)
+                elif agent_rewards.size != n_agents:
+                    raise ValueError(
+                        f"Expected 1 or {n_agents} rewards, got {agent_rewards.size}"
+                    )
+
+                agent_terminated: np.ndarray = np.asarray(terminated, dtype=np.bool_).reshape(-1)
+                if agent_terminated.size == 1:
+                    agent_terminated = np.full(
+                        n_agents, agent_terminated.item(), dtype=np.bool_
+                    )
+                elif agent_terminated.size != n_agents:
+                    raise ValueError(
+                        f"Expected 1 or {n_agents} termination flags, "
+                        f"got {agent_terminated.size}"
+                    )
+
+                next_obs = flatten_obs(next_obs)
+                # Built before any reset, so it is the real next observation.
+                next_actor_obs: Tensor = _to_tensor(build_actor_obs(next_obs, n_agents), device)
+
+                # Mask from the start of the step: a car's own crash reward counts, later rewards do not.
+                # Unscaled, as in evaluation.
+                episode_return += float((agent_rewards * alive).mean())
+                alive = _add_alive_transitions(
+                    buffer,
+                    alive,
+                    actor_obs,
+                    actions,
+                    agent_rewards,
+                    next_actor_obs,
+                    agent_terminated,
+                    reward_scale=args.reward_scale,
+                )
+                episode_done: bool = not alive.any() or bool(
+                    np.asarray(truncated, dtype=np.bool_).any()
+                )
+                if episode_done:
+                    writer.add_scalar("episode/return", episode_return, step)
+                    crashed_fraction: float | None = crashed_vehicle_fraction(env)
+                    if crashed_fraction is not None:  # envs without vehicles (MPE2) have none
+                        writer.add_scalar("episode/crashed_fraction", crashed_fraction, step)
+                    if episode_callback is not None:
+                        stopped = episode_callback(step, episode_return)
+                    episode_return = 0.0
+                    alive = np.ones(n_agents, dtype=np.bool_)
+                    next_obs = flatten_obs(env.reset()[0])
+                obs = next_obs
+
+                if len(buffer) >= args.warmup:
+                    batch: Batch = buffer.sample(args.batch_size)
+                    metrics = trainer.update(batch, step)  # global env step drives eps_t, kappa_wst
+                    if step % 100 == 0:
+                        for name, value in metrics._asdict().items():
+                          if np.isfinite(value):
+                              writer.add_scalar(f"{log_prefix}/{name}", value, step)
+
+                if renderer is not None:
+                    renderer.publish_if_due(step, policy_weights)
+                if stopped:
+                    break
+
+        with console.status(f"[bold green]Saving {label}..."):
+            if args.save and not stopped:
+                torch.save(
+                    {
+                        "algorithm": str(algorithm),
+                        WEIGHTS_KEY[algorithm]: policy_weights(),
+                        "n_agents": n_agents,
+                        "obs_dim": obs_dim,
+                        "n_actions": n_actions,
+                        "hidden": args.hidden,
+                        ENV_CHECKPOINT_KEY: env_name,
+                        LEGACY_ENV_CHECKPOINT_KEY: env_name,
+                        "args": _plain_args(args),
+                        "reward_function": _reward_function_label(env_name, args.reward),
+                        "team_weight": _team_weight(env),
+                        "episode_ending": _episode_ending(env),
+                    },
+                    args.save,
                 )
 
-            agent_terminated: np.ndarray = np.asarray(terminated, dtype=np.bool_).reshape(-1)
-            if agent_terminated.size == 1:
-                agent_terminated = np.full(
-                    n_agents, agent_terminated.item(), dtype=np.bool_
-                )
-            elif agent_terminated.size != n_agents:
-                raise ValueError(
-                    f"Expected 1 or {n_agents} termination flags, "
-                    f"got {agent_terminated.size}"
-                )
-
-            next_obs = flatten_obs(next_obs)
-            # Built before any reset, so it is the real next observation.
-            next_actor_obs: Tensor = _to_tensor(build_actor_obs(next_obs, n_agents), device)
-
-            # Mask from the start of the step: a car's own crash reward counts, later rewards do not.
-            # Unscaled, as in evaluation.
-            episode_return += float((agent_rewards * alive).mean())
-            alive = _add_alive_transitions(
-                buffer,
-                alive,
-                actor_obs,
-                actions,
-                agent_rewards,
-                next_actor_obs,
-                agent_terminated,
-                reward_scale=args.reward_scale,
-            )
-            episode_done: bool = not alive.any() or bool(
-                np.asarray(truncated, dtype=np.bool_).any()
-            )
-            if episode_done:
-                writer.add_scalar("episode/return", episode_return, step)
-                crashed_fraction: float | None = crashed_vehicle_fraction(env)
-                if crashed_fraction is not None:  # envs without vehicles (MPE2) have none
-                    writer.add_scalar("episode/crashed_fraction", crashed_fraction, step)
-                episode_return = 0.0
-                alive = np.ones(n_agents, dtype=np.bool_)
-                next_obs = flatten_obs(env.reset()[0])
-            obs = next_obs
-
-            if len(buffer) >= args.warmup:
-                batch: Batch = buffer.sample(args.batch_size)
-                metrics = trainer.update(batch, step)  # global env step drives eps_t, kappa_wst
-                if step % 100 == 0:
-                    for name, value in metrics._asdict().items():
-                      if np.isfinite(value):
-                          writer.add_scalar(f"{log_prefix}/{name}", value, step)
-
+    finally:  # also after an exception, so a tuning worker that goes on leaks nothing
+        with console.status("[bold green]Cleaning up..."):
             if renderer is not None:
-                renderer.publish_if_due(step, policy_weights)
-
-    with console.status(f"[bold green]Saving {label}..."):
-        if args.save:
-            torch.save(
-                {
-                    "algorithm": str(algorithm),
-                    WEIGHTS_KEY[algorithm]: policy_weights(),
-                    "n_agents": n_agents,
-                    "obs_dim": obs_dim,
-                    "n_actions": n_actions,
-                    "hidden": args.hidden,
-                    ENV_CHECKPOINT_KEY: env_name,
-                    LEGACY_ENV_CHECKPOINT_KEY: env_name,
-                    "args": _plain_args(args),
-                    "reward_function": _reward_function_label(env_name, args.reward),
-                    "team_weight": _team_weight(env),
-                    "episode_ending": _episode_ending(env),
-                },
-                args.save,
-            )
-
-    with console.status("[bold green]Cleaning up..."):
-        if renderer is not None:
-            renderer.close()
-        writer.close()
-        env.close()
+                renderer.close()
+            writer.close()
+            env.close()
+    return not stopped
 
 
 def _reward_scale(env_name: str, requested: float | None) -> float:
