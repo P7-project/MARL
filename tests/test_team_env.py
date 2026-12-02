@@ -10,6 +10,7 @@ from highway_env.envs.intersection_env import ConnectedLaneMultiAgentIntersectio
 from src.marl.env import (
     DEFAULT_HIGHWAY_TEAM_WEIGHT,
     DEFAULT_INTERSECTION_TEAM_WEIGHT,
+    crashed_vehicle_fraction,
     make_env,
 )
 
@@ -286,6 +287,52 @@ def test_any_controlled_car_crash_ends_episode(team_env, agent_index):
     assert info["crashed"]
     expected_crashes = tuple(index == agent_index for index in range(3))
     assert info["agents_crashed"] == expected_crashes
+
+
+def _highway_env(episode_ending: str) -> gym.Env:
+    env = make_env(3, episode_ending=episode_ending)
+    env.reset(seed=0, options={"config": {"vehicles_count": 0, "initial_lane_id": 1}})
+    return env
+
+
+def test_per_car_ending_terminates_only_the_crashed_car() -> None:
+    env = _highway_env("per_car")
+    try:
+        env.unwrapped.controlled_vehicles[0].crashed = True
+        _, _, terminated, truncated, info = env.step((1, 1, 1))
+        assert terminated == (True, False, False)
+        assert info["agents_terminated"] == (True, False, False)
+        assert not truncated
+        assert not env.unwrapped._is_terminated()
+    finally:
+        env.close()
+
+
+def test_fleet_ending_gives_one_shared_flag() -> None:
+    env = _highway_env("fleet")
+    try:
+        env.unwrapped.controlled_vehicles[0].crashed = True
+        _, _, terminated, _, info = env.step((1, 1, 1))
+        assert terminated is True
+        assert "agents_terminated" not in info
+    finally:
+        env.close()
+
+
+def test_make_env_rejects_unknown_episode_ending() -> None:
+    with pytest.raises(ValueError, match="episode_ending must be one of"):
+        make_env(3, episode_ending="team")
+
+
+def test_make_env_rejects_fleet_ending_for_intersection() -> None:
+    with pytest.raises(ValueError, match="intersection always ends per car"):
+        make_env(2, name="intersection", episode_ending="fleet")
+
+
+def test_crashed_vehicle_fraction_counts_crashed_cars(team_env) -> None:
+    assert crashed_vehicle_fraction(team_env) == 0.0
+    team_env.unwrapped.controlled_vehicles[0].crashed = True
+    assert crashed_vehicle_fraction(team_env) == pytest.approx(1 / 3)
 
 
 @pytest.mark.parametrize("normalize_reward", [True, False])

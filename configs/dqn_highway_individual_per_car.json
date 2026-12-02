@@ -1,6 +1,7 @@
 {
-  "update_function": "wocar_dqn",
-  "dqn_env": "highway",
+  "update_function": "dqn",
+  "env": "highway",
+  "episode_ending": "per_car",
   "agents": 3,
   "reward": "team",
   "team_weight": 0,
@@ -16,11 +17,6 @@
   "double_dqn": false,
   "explore_steps": 50000,
   "explore_final": 0.05,
-  "eps_final": 0.01,
-  "kappa_reg": 0.01,
-  "regularizer_margin": 1,
-  "dqn_kappa_wst_final": 0.5,
-  "kappa_wst_start_fraction": 0.3333333333333333,
   "logdir": "runs",
   "render": false
 }

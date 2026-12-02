@@ -1,0 +1,6 @@
+{
+  "update_function": "wocar_dqn",
+  "env": "simple_spread",
+  "agents": 3,
+  "total_steps": 1000000
+}

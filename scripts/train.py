@@ -9,6 +9,7 @@ from config_argument_parser import ConfigArgumentParser
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from marl.env import DEFAULT_ENV_NAME, ENV_NAMES, EpisodeEnding
 from marl.rendering import add_render_arguments
 from marl.reward_funcs import REWARD_FUNCTIONS
 from marl.training.trainer import train
@@ -37,6 +38,7 @@ def main() -> None:
         train_dqn(args, console)
     elif args.update_function == Algorithm.MAPPO:
         train(args)
+    else:
         raise NotImplementedError(f"Update function {args.update_function} is not implemented!")
 
 
@@ -45,6 +47,14 @@ def build_parser() -> ConfigArgumentParser:
     add_render_arguments(parser)
     parser.add_argument("--config", type=Path, default=None)
     parser.add_argument("--agents", type=int, default=3)
+    parser.add_argument(
+        "--env",
+        "--dqn-env",  # older name, from when only WocaR-DQN could switch env
+        dest="env",
+        choices=ENV_NAMES,
+        default=DEFAULT_ENV_NAME,
+        help="Team environment for mappo, wocar_dqn and dqn (intersection: wocar_dqn and dqn only)",
+    )
     parser.add_argument("--total-steps", type=int, default=200_000)
     parser.add_argument("--rollout", type=int, default=512, help="joint env steps per update")
     parser.add_argument("--epochs", type=int, default=10)
@@ -92,10 +102,22 @@ def build_parser() -> ConfigArgumentParser:
     # WocaR-DQN only (read by train_dqn)
     parser.add_argument("--regularizer-margin", type=float, default=1)
     parser.add_argument(
-        "--dqn-env",
-        choices=["highway", "intersection"],
-        default="highway",
-        help="Environment for WocaR-DQN",
+        "--reward-scale",
+        type=float,
+        default=None,
+        help=(
+            "Factor on the rewards the DQN modes learn from; logged and evaluated returns "
+            "stay unscaled (default: 0.1 for simple_spread, 1 otherwise)"
+        ),
+    )
+    parser.add_argument(
+        "--episode-ending",
+        choices=[ending.value for ending in EpisodeEnding],
+        default=None,
+        help=(
+            "How a highway episode ends: fleet = any crash ends it for every car (default), "
+            "per_car = each car stops on its own crash. Intersection always ends per car."
+        ),
     )
     parser.add_argument("--hidden", type=int, default=64)  # width of the three Q-networks
     parser.add_argument("--buffer-size", type=int, default=100_000)  # replay buffer capacity, in transitions (one per agent per env step)
@@ -109,7 +131,7 @@ def build_parser() -> ConfigArgumentParser:
     parser.add_argument("--kappa-wst-start-fraction", type=float, default=1 / 3)  # paper: 0 for the first 2M of 6M steps
     parser.add_argument("--double-dqn", action="store_true")  # not in the algorithm; the original paper's D.1.2 says its baselines use it
 
-    return ConfigArgumentParser(parser)
+    return ConfigArgumentParser(parser, key_aliases={"dqn_env": "env"})  # older config key
 
 
 def reserve_run_folder(logdir: Path, run_name: str) -> str:

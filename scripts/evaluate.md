@@ -6,7 +6,7 @@ A single entry point for evaluating a trained model, in windows or under an obse
 |---|---|---|---|---|
 | WocaR-DQN (`wocar_dqn`) | yes | yes | From the checkpoint | From the checkpoint |
 | Vanilla DQN (`dqn`) | yes | yes | From the checkpoint | From the checkpoint |
-| MAPPO (`mappo`) | yes | no | Always highway | From the checkpoint |
+| MAPPO (`mappo`) | yes | no | From the checkpoint (highway if it has none) | From the checkpoint |
 | WocaR-PPO (`wocar_ppo`) | no | no | - | - |
 
 WocaR-PPO checkpoints don't load: they are saved without the environment and network sizes needed to rebuild the policy. Checkpoints without an algorithm name are treated as MAPPO.
@@ -22,10 +22,10 @@ The observation attack is selected with `--attack`:
 
 Every attack runs without windows unless `--render` is given.
 
-All attacks change only the observation features of the attacked cars, never the one-hot agent ID, move each feature by at most ε, and clip it to [-1, 1]. At ε = 0 every attack returns the clean observation, so the result equals the clean result.
+All attacks change only the observation features of the attacked cars, never the one-hot agent ID, move each feature by at most ε, and clip it to the environment's observation range: [-1, 1] on highway and intersection, no clipping on Simple Spread (its observations are unbounded, so ε is in its native units). At ε = 0 every attack returns the clean observation, so the result equals the clean result.
 
 - MinBest takes one step of size ε along the sign of the gradient of the cross-entropy loss against the car's clean greedy action.
-- PGD starts from a random point, uniform in [-ε, ε] around the clean observation, and then takes 10 steps of size ε/10 along the sign of the gradient of the same loss. After each step the observation is projected back to the ε-ball around the clean observation (L-inf) and clipped to [-1, 1]. The result is the observation after the last step.
+- PGD starts from a random point, uniform in [-ε, ε] around the clean observation, and then takes 10 steps of size ε/10 along the sign of the gradient of the same loss. After each step the observation is projected back to the ε-ball around the clean observation (L-inf) and clipped to the observation range. The result is the observation after the last step.
 - Random adds noise drawn uniformly from [-ε, ε] to each feature.
 
 PGD's random start and the random noise come from a generator seeded with `--seed`. The generator is reset for every ε, so every ε uses the same random numbers and a run is reproducible from its seed.
@@ -121,23 +121,25 @@ With `--attack`, one line is printed per epsilon. Its values are:
 |---|---|
 | `attacked` | Attacked cars / all cars. |
 | `eps` | Attack radius. |
-| `return` | Mean and standard deviation over episodes. An episode's return is the sum over steps of the reward averaged over all cars. |
-| `crash_rate` | Fraction of episodes in which any controlled car crashed. |
+| `return` | Mean and standard deviation over episodes. An episode's return is the sum over steps of the reward averaged over all cars; a car that has terminated (per-car ending) adds 0 from the next step on. |
+| `crash_rate` | Fraction of episodes in which any controlled car crashed; `n/a` (`null`) on Simple Spread, which has no crashes. |
+| `crashed_fraction` | Mean over episodes of the share of controlled cars crashed at the end of the episode; `n/a` (`null`) on Simple Spread. With `fleet` ending (highway only) the episode stops at the first crash; with `per_car` it shows whether a crash spreads to teammates. Intersection always ends per car. |
 | `changed_actions` | Fraction of the attacked cars' decisions where the attack changed the chosen action. `n/a` if no car is attacked. |
 
 The results are always saved as `results.json` in the run folder (and copied to `--out` if given). The file has two parts:
 
-- `settings`: `checkpoint`, `algorithm`, `env`, `n_agents`, `attack`, `attacked_agents`, `epsilons`, `episodes`, `seed`.
-- `results`: one entry per epsilon, with `epsilon`, `return_mean`, `return_std`, `crash_rate`, `changed_action_rate` (`null` if no car is attacked), and per episode `episode_returns`, `episode_crashes` and `episode_attacked_cars` (car indices from 0).
+- `settings`: `checkpoint`, `algorithm`, `env`, `n_agents`, `attack`, `attacked_agents`, `epsilons`, `episodes`, `seed`, `episode_ending` (from the checkpoint; `null` for Simple Spread and for checkpoints saved before it existed, which run with the env's default ending).
+- `results`: one entry per epsilon, with `epsilon`, `return_mean`, `return_std`, `crash_rate` and `crashed_fraction` (both `null` on Simple Spread), `changed_action_rate` (`null` if no car is attacked), and per episode `episode_returns`, `episode_crashes` and `episode_crashed_fractions` (both `null` on Simple Spread) and `episode_attacked_cars` (car indices from 0).
 
 With `--attack`, the results are also logged to TensorBoard in the same run folder, `<logdir>/attack_evaluation/<run-name>`:
 
 | Scalar | Meaning |
 |---|---|
 | `episode_reward` | Return of each episode. |
-| `episode_crashed` | 1 if any controlled car crashed in the episode, otherwise 0. |
+| `episode_crashed` | 1 if any controlled car crashed in the episode, otherwise 0. Left out on Simple Spread. |
+| `episode_crashed_fraction` | Share of the controlled cars crashed at the end of the episode. Left out on Simple Spread. |
 | `reward_mean`, `reward_std` | Mean and standard deviation of the return. |
-| `crash_rate`, `changed_action_rate` | As above. `changed_action_rate` is left out if no car is attacked. |
+| `crash_rate`, `crashed_fraction`, `changed_action_rate` | As above. `crash_rate` and `crashed_fraction` are left out on Simple Spread, `changed_action_rate` if no car is attacked. |
 
 The names start with the setting, e.g. `minbest/attacked_1/epsilon_0.075/episode_reward`, or `clean/` if no car is attacked. Each epsilon is logged when it is finished.
 
