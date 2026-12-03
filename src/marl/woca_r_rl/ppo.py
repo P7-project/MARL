@@ -600,18 +600,19 @@ def train_ppo(args: Namespace) -> None:
     tracker: ProgressTracker = ProgressTracker(args.total_steps, prefix="Training WocaR-PPO")
     console: Console = Console()
 
-    def save_checkpoint() -> None:
+    def save_checkpoint(step: int) -> None:
         if args.save:
             torch.save(
                 {
                     "algorithm": "wocar_ppo",
                     "actor": actor.state_dict(),
                     "critic": critic.state_dict(),
+                    "step": step,
                 }, args.save)
 
     def save_periodically(step: int) -> None:
         if checkpoint_due(step, args.total_steps, checkpoint_every):
-            save_checkpoint()
+            save_checkpoint(step)
 
     try:
         while steps_done < args.total_steps:
@@ -648,10 +649,10 @@ def train_ppo(args: Namespace) -> None:
             if recent_returns:
                 writer.add_scalar("episode/mean_return_last10", mean_return, steps_done)
     except KeyboardInterrupt:
-        save_checkpoint()
+        save_checkpoint(steps_done)
         raise
     else:
-        save_checkpoint()
+        save_checkpoint(steps_done)
     finally:
         writer.close()
         env.close()

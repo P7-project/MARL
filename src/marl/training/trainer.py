@@ -99,13 +99,14 @@ def train(args: Namespace) -> None:
 
     tracker: ProgressTracker = ProgressTracker(args.total_steps, prefix="Training MAPPO")
 
-    def save_checkpoint() -> None:
+    def save_checkpoint(step: int) -> None:
         if args.save:
             torch.save(
                 {
                     "algorithm": "mappo",
                     "actor": actor.state_dict(),
                     "critic": critic.state_dict(),
+                    "step": step,
                     "n_agents": n_agents,
                     "obs_dim": obs_dim,
                     "n_actions": n_actions,
@@ -160,7 +161,7 @@ def train(args: Namespace) -> None:
                         tracker.step_done()
                         rollout_live.update(tracker.status_message())
                         if checkpoint_due(steps_done, args.total_steps, checkpoint_every):
-                            save_checkpoint()
+                            save_checkpoint(steps_done)
 
                         if done:
                             finished_returns.append(episode_return)
@@ -199,10 +200,10 @@ def train(args: Namespace) -> None:
                 if recent_returns:
                     writer.add_scalar("episode/mean_return_last10", mean_return, steps_done)
     except KeyboardInterrupt:
-        save_checkpoint()
+        save_checkpoint(steps_done)
         raise
     else:
-        save_checkpoint()
+        save_checkpoint(steps_done)
         if args.save:
             console.print(f"Saved checkpoint to {args.save}")
     finally:

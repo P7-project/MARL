@@ -534,12 +534,13 @@ def train_dqn(
         alive: np.ndarray = np.ones(n_agents, dtype=np.bool_)
         stopped: bool = False  # set by episode_callback
 
-    def save_checkpoint() -> None:
+    def save_checkpoint(step: int) -> None:
         if not args.save:
             return
         torch.save(
             {
                 "algorithm": str(algorithm),
+                "step": step,
                 WEIGHTS_KEY[algorithm]: policy_weights(),
                 "n_agents": n_agents,
                 "obs_dim": obs_dim,
@@ -630,14 +631,14 @@ def train_dqn(
                 if stopped:
                     break
                 if checkpoint_due(step + 1, args.total_steps, checkpoint_every):
-                    save_checkpoint()
+                    save_checkpoint(step)
 
         with console.status(f"[bold green]Saving {label}..."):
             if not stopped:
-                save_checkpoint()
+                save_checkpoint(tracker._steps_done)
 
     except KeyboardInterrupt:
-        save_checkpoint()
+        save_checkpoint(tracker._steps_done)
         raise
     finally:  # also after an exception, so a tuning worker that goes on leaks nothing
         with console.status("[bold green]Cleaning up..."):
