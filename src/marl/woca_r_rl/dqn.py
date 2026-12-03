@@ -68,6 +68,7 @@ from ..env import (
     flatten_obs,
     make_env,
 )
+from ..training.checkpointing import checkpoint_due, checkpoint_interval
 from ..training.progress import ProgressTracker
 
 from functools import partial
@@ -463,6 +464,7 @@ def train_dqn(
     with console.status(f"[bold green]Setting up {label}..."):
         if args.total_steps <= args.warmup:
             raise ValueError(f"--total_steps ({args.total_steps}) must be > --warmup ({args.warmup})")
+        checkpoint_every: int = checkpoint_interval(args)
 
         device: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         np.random.seed(args.seed)
@@ -531,6 +533,27 @@ def train_dqn(
         # Cars that have not terminated yet this episode; only they store transitions.
         alive: np.ndarray = np.ones(n_agents, dtype=np.bool_)
         stopped: bool = False  # set by episode_callback
+
+    def save_checkpoint() -> None:
+        if not args.save:
+            return
+        torch.save(
+            {
+                "algorithm": str(algorithm),
+                WEIGHTS_KEY[algorithm]: policy_weights(),
+                "n_agents": n_agents,
+                "obs_dim": obs_dim,
+                "n_actions": n_actions,
+                "hidden": args.hidden,
+                ENV_CHECKPOINT_KEY: env_name,
+                LEGACY_ENV_CHECKPOINT_KEY: env_name,
+                "args": _plain_args(args),
+                "reward_function": _reward_function_label(env_name, args.reward),
+                "team_weight": _team_weight(env),
+                "episode_ending": _episode_ending(env),
+            },
+            args.save,
+        )
 
     tracker = ProgressTracker(args.total_steps, prefix=f"Training {label}")
     try:
@@ -606,27 +629,16 @@ def train_dqn(
                     renderer.publish_if_due(step, policy_weights)
                 if stopped:
                     break
+                if checkpoint_due(step + 1, args.total_steps, checkpoint_every):
+                    save_checkpoint()
 
         with console.status(f"[bold green]Saving {label}..."):
-            if args.save and not stopped:
-                torch.save(
-                    {
-                        "algorithm": str(algorithm),
-                        WEIGHTS_KEY[algorithm]: policy_weights(),
-                        "n_agents": n_agents,
-                        "obs_dim": obs_dim,
-                        "n_actions": n_actions,
-                        "hidden": args.hidden,
-                        ENV_CHECKPOINT_KEY: env_name,
-                        LEGACY_ENV_CHECKPOINT_KEY: env_name,
-                        "args": _plain_args(args),
-                        "reward_function": _reward_function_label(env_name, args.reward),
-                        "team_weight": _team_weight(env),
-                        "episode_ending": _episode_ending(env),
-                    },
-                    args.save,
-                )
+            if not stopped:
+                save_checkpoint()
 
+    except KeyboardInterrupt:
+        save_checkpoint()
+        raise
     finally:  # also after an exception, so a tuning worker that goes on leaks nothing
         with console.status("[bold green]Cleaning up..."):
             if renderer is not None:

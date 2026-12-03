@@ -40,7 +40,7 @@ from argparse import Namespace
 from dataclasses import dataclass
 from datetime import datetime
 from math import exp
-from typing import Literal, NamedTuple
+from typing import Callable, Literal, NamedTuple
 
 import gymnasium as gym
 import numpy as np
@@ -56,6 +56,7 @@ from torch.utils.tensorboard import SummaryWriter
 from ..mappo import compute_gae
 from ..models import Critic, GaussianActor, mlp
 from ..rendering import PolicyPlayer, StepResult, Weights
+from ..training.checkpointing import checkpoint_due, checkpoint_interval
 from ..training.progress import ProgressTracker
 
 
@@ -557,6 +558,7 @@ def train_ppo(args: Namespace) -> None:
     device: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
+    checkpoint_every: int = checkpoint_interval(args)
 
     env: gym.Env = gym.make(args.env_id)
     observation_space = env.observation_space
@@ -598,50 +600,61 @@ def train_ppo(args: Namespace) -> None:
     tracker: ProgressTracker = ProgressTracker(args.total_steps, prefix="Training WocaR-PPO")
     console: Console = Console()
 
-    while steps_done < args.total_steps:
-        with console.status(tracker.status_message()) as training_status:
-            tracker.show_in(training_status)
-            buf, obs, episode_return, steps_done = _collect_rollout(
-                env, actor, critic, obs, action_space.low, action_space.high, episode_return, finished_returns,
-                steps_done, args, device, writer, tracker,
+    def save_checkpoint() -> None:
+        if args.save:
+            torch.save(
+                {
+                    "algorithm": "wocar_ppo",
+                    "actor": actor.state_dict(),
+                    "critic": critic.state_dict(),
+                }, args.save)
+
+    def save_periodically(step: int) -> None:
+        if checkpoint_due(step, args.total_steps, checkpoint_every):
+            save_checkpoint()
+
+    try:
+        while steps_done < args.total_steps:
+            with console.status(tracker.status_message()) as training_status:
+                tracker.show_in(training_status)
+                buf, obs, episode_return, steps_done = _collect_rollout(
+                    env, actor, critic, obs, action_space.low, action_space.high, episode_return, finished_returns,
+                    steps_done, args, device, writer, tracker, save_periodically,
+                )
+
+            with torch.no_grad():
+                last_value: float = critic(_to_batch(obs, device)).item()
+
+            epsilon: float = epsilon_schedule.value(steps_done)
+            kappa_wst: float = kappa_wst_schedule.value(steps_done)
+            stats: dict[str, float] = ppo_update_wocar(
+                actor, critic, opt_actor, opt_critic, wocar, opt_q,
+                epsilon, kappa_wst, args.kappa_reg, buf, last_value, args, device,
             )
 
-        with torch.no_grad():
-            last_value: float = critic(_to_batch(obs, device)).item()
-
-        epsilon: float = epsilon_schedule.value(steps_done)
-        kappa_wst: float = kappa_wst_schedule.value(steps_done)
-        stats: dict[str, float] = ppo_update_wocar(
-            actor, critic, opt_actor, opt_critic, wocar, opt_q,
-            epsilon, kappa_wst, args.kappa_reg, buf, last_value, args, device,
-        )
-
-        iteration += 1
-        recent_returns: list[float] = finished_returns[-10:]
-        mean_return: float = float(np.mean(recent_returns)) if recent_returns else float("nan")
-        print(
-            f"iter {iteration:4d} | steps {steps_done:8d} | return(last10) {mean_return:8.2f} | "
-            f"eps {epsilon:.4f} kappa_wst {kappa_wst:.3f} | "
-            f"actor {stats['actor']:.3f} critic {stats['critic']:.3f} "
-            f"q {stats['q']:.3f} reg {stats['reg']:.4f}"
-        )
-        for name, value in stats.items():
-            writer.add_scalar(f"loss/{name}", value, steps_done)
-        writer.add_scalar("woca/epsilon", epsilon, steps_done)
-        writer.add_scalar("woca/kappa_wst", kappa_wst, steps_done)
-        if recent_returns:
-            writer.add_scalar("episode/mean_return_last10", mean_return, steps_done)
-
-    if args.save:
-        torch.save(
-            {
-                "algorithm": "wocar_ppo",
-                "actor": actor.state_dict(),
-                "critic": critic.state_dict(),
-            }, args.save)
-
-    writer.close()
-    env.close()
+            iteration += 1
+            recent_returns: list[float] = finished_returns[-10:]
+            mean_return: float = float(np.mean(recent_returns)) if recent_returns else float("nan")
+            print(
+                f"iter {iteration:4d} | steps {steps_done:8d} | return(last10) {mean_return:8.2f} | "
+                f"eps {epsilon:.4f} kappa_wst {kappa_wst:.3f} | "
+                f"actor {stats['actor']:.3f} critic {stats['critic']:.3f} "
+                f"q {stats['q']:.3f} reg {stats['reg']:.4f}"
+            )
+            for name, value in stats.items():
+                writer.add_scalar(f"loss/{name}", value, steps_done)
+            writer.add_scalar("woca/epsilon", epsilon, steps_done)
+            writer.add_scalar("woca/kappa_wst", kappa_wst, steps_done)
+            if recent_returns:
+                writer.add_scalar("episode/mean_return_last10", mean_return, steps_done)
+    except KeyboardInterrupt:
+        save_checkpoint()
+        raise
+    else:
+        save_checkpoint()
+    finally:
+        writer.close()
+        env.close()
 
 
 def _collect_rollout(
@@ -658,6 +671,7 @@ def _collect_rollout(
     device: torch.device,
     writer: SummaryWriter,
     tracker: ProgressTracker | None = None,
+    on_step: Callable[[int], None] | None = None,
 ) -> tuple[dict[str, list], np.ndarray, float, int]:
     buf: dict[str, list] = {
         key: []
@@ -705,6 +719,8 @@ def _collect_rollout(
         steps_done += 1
         if tracker is not None:
             tracker.step_done()
+        if on_step is not None:
+            on_step(steps_done)
 
         if done:
             finished_returns.append(episode_return)

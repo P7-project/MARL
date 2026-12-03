@@ -24,6 +24,7 @@ from ..models import Actor, Critic
 from functools import partial
 
 from ..rendering import AsyncPolicyRenderer, PolicyPlayer, StepResult, Weights, create_renderer
+from .checkpointing import checkpoint_due, checkpoint_interval
 from .progress import ProgressTracker
 
 
@@ -36,6 +37,7 @@ def train(args: Namespace) -> None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         np.random.seed(args.seed)
         torch.manual_seed(args.seed)
+        checkpoint_every: int = checkpoint_interval(args)
 
         n_agents = args.agents
         env_name: str = getattr(args, "env", LEGACY_ENV_NAME)
@@ -96,107 +98,118 @@ def train(args: Namespace) -> None:
         writer.add_text("hparams", "\n".join(f"{k}: {v}" for k, v in vars(args).items()))
 
     tracker: ProgressTracker = ProgressTracker(args.total_steps, prefix="Training MAPPO")
-    while steps_done < args.total_steps:
-        with console.status(tracker.status_message()):
-            buf: dict[str, list[np.ndarray | float]] = {
-                key: [] for key in ("aobs", "state", "act", "logp", "rew", "done", "val")
-            }
 
-            with Live(console=console, refresh_per_second=0.1) as rollout_live:
-                for _ in range(args.rollout):
-                    actor_obs = build_actor_obs(obs, n_agents)
-                    state = obs.reshape(-1)
+    def save_checkpoint() -> None:
+        if args.save:
+            torch.save(
+                {
+                    "algorithm": "mappo",
+                    "actor": actor.state_dict(),
+                    "critic": critic.state_dict(),
+                    "n_agents": n_agents,
+                    "obs_dim": obs_dim,
+                    "n_actions": n_actions,
+                    "env": env_name,
+                },
+                args.save,
+            )
 
-                    with torch.no_grad():
-                        dist = actor.dist(torch.as_tensor(actor_obs, device=device))
-                        action = dist.sample()
-                        log_prob = dist.log_prob(action)
-                        value = critic(torch.as_tensor(state, device=device)).item()
+    try:
+        while steps_done < args.total_steps:
+            with console.status(tracker.status_message()):
+                buf: dict[str, list[np.ndarray | float]] = {
+                    key: [] for key in ("aobs", "state", "act", "logp", "rew", "done", "val")
+                }
 
-                    actions = tuple(int(item) for item in action.cpu().numpy())
-                    next_obs, reward, terminated, truncated, _info = env.step(actions)
-                    next_obs = flatten_obs(next_obs)
-                    reward = float(np.mean(reward))  # MAPPO trains on one team reward
-                    done = terminated or truncated
+                with Live(console=console, refresh_per_second=0.1) as rollout_live:
+                    for _ in range(args.rollout):
+                        actor_obs = build_actor_obs(obs, n_agents)
+                        state = obs.reshape(-1)
 
-                    # Time-limit truncation is not terminal, so include its bootstrap.
-                    train_reward = reward
-                    if truncated and not terminated:
                         with torch.no_grad():
-                            next_value = critic(
-                                torch.as_tensor(next_obs.reshape(-1), device=device)
-                            ).item()
-                        train_reward += args.gamma * next_value
+                            dist = actor.dist(torch.as_tensor(actor_obs, device=device))
+                            action = dist.sample()
+                            log_prob = dist.log_prob(action)
+                            value = critic(torch.as_tensor(state, device=device)).item()
 
-                    buf["aobs"].append(actor_obs)
-                    buf["state"].append(state)
-                    buf["act"].append(action.cpu().numpy())
-                    buf["logp"].append(log_prob.cpu().numpy())
-                    buf["rew"].append(train_reward)
-                    buf["done"].append(float(done))
-                    buf["val"].append(value)
-
-                    episode_return += reward
-                    steps_done += 1
-                    tracker.step_done()
-                    rollout_live.update(tracker.status_message())
-
-                    if done:
-                        finished_returns.append(episode_return)
-                        writer.add_scalar("episode/return", episode_return, steps_done)
-                        crashed = any_vehicle_crashed(env)
-                        if crashed is not None:
-                            writer.add_scalar("episode/crashed", float(crashed), steps_done)
-                        episode_return = 0.0
-                        next_obs, _ = env.reset()
+                        actions = tuple(int(item) for item in action.cpu().numpy())
+                        next_obs, reward, terminated, truncated, _info = env.step(actions)
                         next_obs = flatten_obs(next_obs)
-                    obs = next_obs
+                        reward = float(np.mean(reward))  # MAPPO trains on one team reward
+                        done = terminated or truncated
 
-            with torch.no_grad():
-                last_value = critic(torch.as_tensor(obs.reshape(-1), device=device)).item()
+                        # Time-limit truncation is not terminal, so include its bootstrap.
+                        train_reward = reward
+                        if truncated and not terminated:
+                            with torch.no_grad():
+                                next_value = critic(
+                                    torch.as_tensor(next_obs.reshape(-1), device=device)
+                                ).item()
+                            train_reward += args.gamma * next_value
 
-            stats = ppo_update(
-                actor, critic, opt_actor, opt_critic, buf, last_value, args, device
-            )
+                        buf["aobs"].append(actor_obs)
+                        buf["state"].append(state)
+                        buf["act"].append(action.cpu().numpy())
+                        buf["logp"].append(log_prob.cpu().numpy())
+                        buf["rew"].append(train_reward)
+                        buf["done"].append(float(done))
+                        buf["val"].append(value)
 
-            if renderer is not None:
-                renderer.publish_if_due(steps_done, actor.state_dict)
+                        episode_return += reward
+                        steps_done += 1
+                        tracker.step_done()
+                        rollout_live.update(tracker.status_message())
+                        if checkpoint_due(steps_done, args.total_steps, checkpoint_every):
+                            save_checkpoint()
 
-            iteration += 1
-            recent_returns = finished_returns[-10:]
-            mean_return = float(np.mean(recent_returns)) if recent_returns else float("nan")
-            console.print(
-                f"iter {iteration:4d} | steps {steps_done:7d} | "
-                f"mean ep return (last {len(recent_returns)}) {mean_return:7.2f} | "
-                f"actor {stats['actor']:.3f} critic {stats['critic']:.3f} "
-                f"entropy {stats['entropy']:.3f}"
-            )
+                        if done:
+                            finished_returns.append(episode_return)
+                            writer.add_scalar("episode/return", episode_return, steps_done)
+                            crashed = any_vehicle_crashed(env)
+                            if crashed is not None:
+                                writer.add_scalar("episode/crashed", float(crashed), steps_done)
+                            episode_return = 0.0
+                            next_obs, _ = env.reset()
+                            next_obs = flatten_obs(next_obs)
+                        obs = next_obs
 
-            writer.add_scalar("loss/actor", stats["actor"], steps_done)
-            writer.add_scalar("loss/critic", stats["critic"], steps_done)
-            writer.add_scalar("policy/entropy", stats["entropy"], steps_done)
-            if recent_returns:
-                writer.add_scalar("episode/mean_return_last10", mean_return, steps_done)
+                with torch.no_grad():
+                    last_value = critic(torch.as_tensor(obs.reshape(-1), device=device)).item()
 
-    if args.save:
-        torch.save(
-            {
-                "algorithm": "mappo",
-                "actor": actor.state_dict(),
-                "critic": critic.state_dict(),
-                "n_agents": n_agents,
-                "obs_dim": obs_dim,
-                "n_actions": n_actions,
-                "env": env_name,
-            },
-            args.save,
-        )
-        console.print(f"Saved checkpoint to {args.save}")
+                stats = ppo_update(
+                    actor, critic, opt_actor, opt_critic, buf, last_value, args, device
+                )
 
-    if renderer is not None:
-        renderer.close()
-    writer.close()
-    env.close()
+                if renderer is not None:
+                    renderer.publish_if_due(steps_done, actor.state_dict)
+
+                iteration += 1
+                recent_returns = finished_returns[-10:]
+                mean_return = float(np.mean(recent_returns)) if recent_returns else float("nan")
+                console.print(
+                    f"iter {iteration:4d} | steps {steps_done:7d} | "
+                    f"mean ep return (last {len(recent_returns)}) {mean_return:7.2f} | "
+                    f"actor {stats['actor']:.3f} critic {stats['critic']:.3f} "
+                    f"entropy {stats['entropy']:.3f}"
+                )
+
+                writer.add_scalar("loss/actor", stats["actor"], steps_done)
+                writer.add_scalar("loss/critic", stats["critic"], steps_done)
+                writer.add_scalar("policy/entropy", stats["entropy"], steps_done)
+                if recent_returns:
+                    writer.add_scalar("episode/mean_return_last10", mean_return, steps_done)
+    except KeyboardInterrupt:
+        save_checkpoint()
+        raise
+    else:
+        save_checkpoint()
+        if args.save:
+            console.print(f"Saved checkpoint to {args.save}")
+    finally:
+        if renderer is not None:
+            renderer.close()
+        writer.close()
+        env.close()
 
 
 class MappoPlayer(PolicyPlayer):
