@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from marl.env import DEFAULT_ENV_NAME, ENV_NAMES, EpisodeEnding
 from marl.rendering import add_render_arguments
 from marl.reward_funcs import REWARD_FUNCTIONS
+from marl.training.checkpointing import DEFAULT_CHECKPOINT_EVERY
 from marl.training.trainer import train
 from marl.woca_r_rl.ppo import train_ppo
 from marl.woca_r_rl.dqn import train_dqn
@@ -32,14 +33,17 @@ def main() -> None:
     console.print(f"Run name: {args.run_name}")
     resolve_save_path(args)
 
-    if args.update_function == Algorithm.WOCAR_PPO:
-        train_ppo(args)
-    elif args.update_function in DQN_ALGORITHMS:
-        train_dqn(args, console)
-    elif args.update_function == Algorithm.MAPPO:
-        train(args)
-    else:
-        raise NotImplementedError(f"Update function {args.update_function} is not implemented!")
+    try:
+        if args.update_function == Algorithm.WOCAR_PPO:
+            train_ppo(args)
+        elif args.update_function in DQN_ALGORITHMS:
+            train_dqn(args, console)
+        elif args.update_function == Algorithm.MAPPO:
+            train(args)
+        else:
+            raise NotImplementedError(f"Update function {args.update_function} is not implemented!")
+    except KeyboardInterrupt:
+        console.print("\nTraining interrupted; the latest checkpoint was kept.")
 
 
 def build_parser() -> ConfigArgumentParser:
@@ -68,6 +72,12 @@ def build_parser() -> ConfigArgumentParser:
     parser.add_argument("--max-grad-norm", type=float, default=0.5)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--save", type=str, default=None)
+    parser.add_argument(
+        "--checkpoint-every",
+        type=int,
+        default=DEFAULT_CHECKPOINT_EVERY,
+        help="Save the checkpoint every N training steps, overwriting the previous one",
+    )
     parser.add_argument("--logdir", type=str, default="runs")
     parser.add_argument("--run-name", type=str, default=None)
     parser.add_argument(
