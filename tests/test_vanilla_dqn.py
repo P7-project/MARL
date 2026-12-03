@@ -7,6 +7,7 @@ import torch
 from rich.console import Console
 from torch import Tensor, nn
 
+import src.marl.woca_r_rl.dqn as dqn_module
 from src.marl.vanilla_dqn import VanillaDQNConfig, VanillaDQNTrainer
 from src.marl.woca_r_rl.dqn import (
     Batch,
@@ -151,6 +152,45 @@ def test_short_dqn_training_saves_a_checkpoint_that_loads(tmp_path: Path) -> Non
     player.start_episode(seed=0)
     player.step()
     player.close()
+
+
+def test_training_saves_a_checkpoint_every_checkpoint_every_steps(tmp_path: Path, monkeypatch) -> None:
+    save: Path = tmp_path / "model.pt"
+    args: Namespace = _train_args(tmp_path, save)
+    args.checkpoint_every = 10
+    writes: list[Path] = []
+    original_save = torch.save
+
+    def counting_save(obj, path, *save_args, **save_kwargs) -> None:
+        writes.append(Path(path))
+        original_save(obj, path, *save_args, **save_kwargs)
+
+    monkeypatch.setattr(torch, "save", counting_save)
+
+    train_dqn(args, Console(quiet=True))
+
+    assert writes == [save, save, save, save]  # steps 10, 20, 30 and the final save
+
+
+def test_training_saves_the_checkpoint_on_keyboard_interrupt(tmp_path: Path, monkeypatch) -> None:
+    save: Path = tmp_path / "model.pt"
+    args: Namespace = _train_args(tmp_path, save)
+    calls: list[int] = []
+    original_select = dqn_module._select_actions
+
+    def interrupting_select(*select_args, **select_kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return original_select(*select_args, **select_kwargs)
+
+    monkeypatch.setattr(dqn_module, "_select_actions", interrupting_select)
+
+    with pytest.raises(KeyboardInterrupt):
+        train_dqn(args, Console(quiet=True))
+
+    assert save.is_file()
+    assert torch.load(save)["algorithm"] == "dqn"
 
 
 def test_checkpoint_saves_the_requested_episode_ending(tmp_path: Path) -> None:

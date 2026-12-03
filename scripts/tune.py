@@ -438,7 +438,7 @@ def objective(trial: optuna.Trial, options: Namespace, tracker: ProgressTracker 
         try:
             finished: bool = train_dqn(args, console, episode_callback)
         except BaseException:
-            _remove_empty_file(Path(args.save))  # the file reserved for the checkpoint
+            _remove_checkpoint(Path(args.save))
             if tracker is not None:
                 tracker.finish_run(steps_seen, args.total_steps, completed=False)
                 _skip_unstarted_runs(tracker, options, args.total_steps, run_index)
@@ -446,7 +446,7 @@ def objective(trial: optuna.Trial, options: Namespace, tracker: ProgressTracker 
         if tracker is not None:
             tracker.finish_run(steps_seen, args.total_steps, completed=finished)
         if not finished:
-            _remove_empty_file(Path(args.save))
+            _remove_checkpoint(Path(args.save))
             trial.set_user_attr("pruned_at", {"seed": seed, "step": pruner.pruned_at})
             if tracker is not None:
                 _skip_unstarted_runs(tracker, options, args.total_steps, run_index)
@@ -472,8 +472,9 @@ def write_trial_config(options: Namespace, hyperparameters: dict[str, Any], tria
     trial_config_path(options, trial_number).write_text(json.dumps(config, indent=2, default=str))
 
 
-def _remove_empty_file(path: Path) -> None:
-    if path.is_file() and path.stat().st_size == 0:
+def _remove_checkpoint(path: Path) -> None:
+    """Drop the checkpoint of a trial that stopped early or failed."""
+    if path.is_file():
         path.unlink()
 
 
