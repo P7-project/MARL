@@ -87,7 +87,7 @@ from ..algorithms import Algorithm
 # reward clipping do.
 DEFAULT_REWARD_SCALES: dict[str, float] = {"simple_spread": 0.1}
 
-WEIGHTS_KEY: dict[str, str] = {Algorithm.WOCAR_DQN: "robust_q", Algorithm.DQN: "q"}  # checkpoint key of the acting network
+WEIGHTS_KEY: dict[str, str] = {Algorithm.WOCAR_DQN: "robust_q", Algorithm.DQN: "q",   Algorithm.ERNIE_DQN: "q",}  # checkpoint key of the acting network
 
 
 class Batch(NamedTuple):
@@ -458,8 +458,21 @@ def train_dqn(
     """
     algorithm: str = getattr(args, "update_function", Algorithm.WOCAR_DQN.value)
     is_vanilla: bool = algorithm == Algorithm.DQN
-    label: str = "vanilla DQN" if is_vanilla else "WocaR-DQN"
-    log_prefix: str = "dqn" if is_vanilla else "woca"
+    # label: str = "vanilla DQN" if is_vanilla else "WocaR-DQN"
+    # log_prefix: str = "dqn" if is_vanilla else "woca"
+    is_vanilla: bool = algorithm == Algorithm.DQN
+    is_ernie: bool = algorithm == Algorithm.ERNIE_DQN
+
+    if is_vanilla:
+        label = "vanilla DQN"
+        log_prefix = "dqn"
+    elif is_ernie:
+        label = "ERNIE-DQN"
+        log_prefix = "ernie"
+    else:
+        label = "WocaR-DQN"
+        log_prefix = "woca"
+        
     with console.status(f"[bold green]Setting up {label}..."):
         if args.total_steps <= args.warmup:
             raise ValueError(f"--total_steps ({args.total_steps}) must be > --warmup ({args.warmup})")
@@ -497,6 +510,17 @@ def train_dqn(
             from ..vanilla_dqn import build_vanilla_trainer  # lazy: vanilla_dqn imports this module
 
             trainer = build_vanilla_trainer(obs_dim, n_agents, n_actions, args, device)
+            policy_weights = trainer.q_state_dict
+        elif is_ernie:
+            from ..ernie_dqn import build_ernie_trainer
+
+            trainer = build_ernie_trainer(
+                obs_dim,
+                n_agents,
+                n_actions,
+                args,
+                device,
+            )
             policy_weights = trainer.q_state_dict
         else:
             trainer = _build_trainer(
@@ -965,3 +989,6 @@ def build_dqn_player(
     algorithm: str = checkpoint.get("algorithm", Algorithm.WOCAR_DQN.value)  
     player.load_weights(checkpoint[WEIGHTS_KEY[algorithm]])
     return player
+
+
+

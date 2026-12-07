@@ -15,6 +15,7 @@ from marl.reward_funcs import REWARD_FUNCTIONS
 from marl.training.trainer import train
 from marl.woca_r_rl.ppo import train_ppo
 from marl.woca_r_rl.dqn import train_dqn
+from marl.ernie_dqn import train_ernie_dqn
 
 console = Console()
 
@@ -38,6 +39,8 @@ def main() -> None:
         train_dqn(args, console)
     elif args.update_function == Algorithm.MAPPO:
         train(args)
+    elif args.update_function == Algorithm.ERNIE_DQN:
+        train_ernie_dqn(args, console)
     else:
         raise NotImplementedError(f"Update function {args.update_function} is not implemented!")
 
@@ -130,6 +133,11 @@ def build_parser() -> ConfigArgumentParser:
     parser.add_argument("--dqn-kappa-wst-final", type=float, default=0.5)  # paper: kappa_wst ramps exponentially 0 -> 0.5
     parser.add_argument("--kappa-wst-start-fraction", type=float, default=1 / 3)  # paper: 0 for the first 2M of 6M steps
     parser.add_argument("--double-dqn", action="store_true")  # not in the algorithm; the original paper's D.1.2 says its baselines use it
+
+    # ERNIE-DQN only
+    parser.add_argument("--ernie-lambda", type=float, default=1.0)
+    parser.add_argument("--perturb-num-steps", type=int, default=5)
+    parser.add_argument("--perturb-alpha", type=float, default=0.01)
 
     return ConfigArgumentParser(parser, key_aliases={"dqn_env": "env"})  # older config key
 

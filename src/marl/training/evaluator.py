@@ -50,7 +50,7 @@ def _builder_for(algorithm: str) -> Callable[[dict], PolicyPlayer]:
     if algorithm == Algorithm.MAPPO:
         from .trainer import build_mappo_player
         return build_mappo_player
-    if algorithm in DQN_ALGORITHMS:
+    if algorithm in DQN_ALGORITHMS or algorithm == Algorithm.ERNIE_DQN.value:
         from ..woca_r_rl.dqn import build_dqn_player
         return build_dqn_player
     if algorithm == Algorithm.WOCAR_PPO:
@@ -144,10 +144,17 @@ def attacked_cars_per_episode(
 def _checked_agent_count(checkpoint: dict) -> int:
     """Number of cars in the checkpoint; only WocaR-DQN and vanilla DQN can be attacked."""
     algorithm: str = checkpoint.get("algorithm", DEFAULT_ALGORITHM)
-    if algorithm not in DQN_ALGORITHMS:
+
+    supported_algorithms = {*DQN_ALGORITHMS, Algorithm.ERNIE_DQN.value}
+    if algorithm not in supported_algorithms:
         raise ValueError(
-            f"--attack only supports {' and '.join(DQN_ALGORITHMS)} checkpoints, got {algorithm}"
+            f"--attack only supports {', '.join(sorted(supported_algorithms))} "
+            f"checkpoints, got {algorithm}"
         )
+    # if algorithm not in DQN_ALGORITHMS:
+    #     raise ValueError(
+    #         f"--attack only supports {' and '.join(DQN_ALGORITHMS)} checkpoints, got {algorithm}"
+    #     )
     return checkpoint["n_agents"]
 
 
