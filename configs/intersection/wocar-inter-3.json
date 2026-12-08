@@ -6,7 +6,7 @@
   "agents": 3,
   "env": "intersection",
   "episode_ending": "per_car",
-  "total_steps": 500000,
+  "total_steps": 5000000,
   "gamma": 0.99,
   "update_function": "wocar_dqn",
   "reward": "team",
