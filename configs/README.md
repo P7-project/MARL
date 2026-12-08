@@ -6,7 +6,7 @@ It replaces a long command line and keeps the settings of an experiment in one p
 ## Files
 
 - `highway/`, `intersection/`, `mpe/`: the paper experiments. One file per model and number of agents, named `<model>-<env>-<n>.json`: model `dqn` (vanilla MARL DQN baseline) or `wocar` (WocaR-DQN), env `high`, `inter` or `mpe`, and n 1, 3 or 5 agents.
-  Both models use the same learning settings: the code defaults, 5M steps and double DQN, with individual rewards (`reward: team`, `team_weight: 0`) and per-car ending on highway and intersection.
+  Both models use the same learning settings: the code defaults, 5M steps and double DQN. Highway and intersection: individual rewards (`reward: team`, `team_weight: 0`) and per-car ending. MPE: the shared Simple Spread team reward, and the episode ends for all agents together; the reward keys in its files are ignored.
   The WocaR files add `kappa_reg` 0.02, `regularizer_margin` 1, `dqn_kappa_wst_final` 0.5, `kappa_wst_start_fraction` 1/3, and `eps_final` 0.025 (highway, intersection) or 0.05 (mpe).
 - `test/`: the small configs the tests load. Do not use them for experiments.
 - Older or scratch configs, not used in the paper: `old/`, `mpe_runs/`, `optuna_intersection.json`, `dqn-high-ind-per-3.json`, `dqn-high-ind-per-3-regfix.json`, `wocar-int-ind-per-5.json`, `wocar-int-team-per-3.json`.

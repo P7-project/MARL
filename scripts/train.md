@@ -67,7 +67,7 @@ The paper experiments run from the config files in `configs/highway/`, `configs/
 uv run scripts/train.py --config configs/intersection/wocar-inter-3.json --run-name wocar-inter-3
 ```
 
-Both models use the same learning settings: the code defaults, 5M steps and double DQN, with individual rewards (`reward: team`, `team_weight: 0`) and per-car ending on highway and intersection. The WocaR files add `kappa_reg` 0.02, `regularizer_margin` 1, `dqn_kappa_wst_final` 0.5, `kappa_wst_start_fraction` 1/3, and `eps_final` 0.025 (highway, intersection) or 0.05 (mpe).
+Both models use the same learning settings: the code defaults, 5M steps and double DQN. Highway and intersection: individual rewards (`reward: team`, `team_weight: 0`) and per-car ending. MPE: the shared Simple Spread team reward, and the episode ends for all agents together; the reward keys in its files are ignored. The WocaR files add `kappa_reg` 0.02, `regularizer_margin` 1, `dqn_kappa_wst_final` 0.5, `kappa_wst_start_fraction` 1/3, and `eps_final` 0.025 (highway, intersection) or 0.05 (mpe).
 
 `configs/test/` holds the small configs the tests load. Do not use them for experiments.
 
