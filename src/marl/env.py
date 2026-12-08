@@ -356,6 +356,14 @@ def any_vehicle_crashed(env: gym.Env) -> bool | None:
     return any(vehicle.crashed for vehicle in unwrapped.controlled_vehicles)
 
 
+def vehicle_crashed_flags(env: gym.Env) -> list[bool] | None:
+    """One crashed flag per controlled vehicle, or None for envs without vehicles (MPE2)."""
+    unwrapped = env.unwrapped
+    if not isinstance(unwrapped, AbstractEnv):
+        return None
+    return [bool(vehicle.crashed) for vehicle in unwrapped.controlled_vehicles]
+
+
 def crashed_vehicle_fraction(env: gym.Env) -> float | None:
     """Share of the controlled vehicles that have crashed, or None for envs without vehicles (MPE2)."""
     unwrapped = env.unwrapped

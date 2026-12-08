@@ -67,6 +67,7 @@ from ..env import (
     env_spec,
     flatten_obs,
     make_env,
+    vehicle_crashed_flags,
 )
 from ..training.checkpointing import checkpoint_due, checkpoint_interval
 from ..training.progress import ProgressTracker
@@ -865,6 +866,7 @@ class DqnPlayer(PolicyPlayer):
         self._policy.eval()
         self._obs: np.ndarray | None = None
         self._alive: np.ndarray = np.ones(n_agents, dtype=np.bool_)  # cars not terminated this episode
+        self._agent_returns: np.ndarray = np.zeros(n_agents, dtype=np.float64)  # own return of each car this episode
         self._attack: ObservationAttack | None = None  # None means no attack
         self._attack_epsilon: float = 0.0
         self._attacked_mask: Tensor | None = None  # [n_agents], bool
@@ -890,6 +892,7 @@ class DqnPlayer(PolicyPlayer):
     def start_episode(self, seed: int | None = None) -> None:
         self._obs = flatten_obs(self._env.reset(seed=seed)[0])
         self._alive = np.ones(self._n_agents, dtype=np.bool_)
+        self._agent_returns = np.zeros(self._n_agents, dtype=np.float64)
         self._attacked_decisions = 0
         self._changed_decisions = 0
         if self._render and self._attacked_mask is not None:
@@ -905,7 +908,9 @@ class DqnPlayer(PolicyPlayer):
         self._obs = flatten_obs(next_obs)
         agent_rewards = np.broadcast_to(np.asarray(_reward, dtype=np.float32), self._alive.shape)
         # Mask from the start of the step: a car's own crash reward counts, later rewards do not.
-        reward: float = float((agent_rewards * self._alive).mean())
+        masked_rewards: np.ndarray = agent_rewards * self._alive
+        reward: float = float(masked_rewards.mean())
+        self._agent_returns += masked_rewards
         agent_terminated = np.broadcast_to(np.asarray(terminated, dtype=np.bool_), self._alive.shape)
         self._alive = self._alive & ~agent_terminated
         episode_truncated = np.asarray(truncated, dtype=np.bool_)
@@ -916,6 +921,8 @@ class DqnPlayer(PolicyPlayer):
             reward=reward,
             crashed=crashed,
             crashed_fraction=crashed_vehicle_fraction(self._env),
+            agent_returns=self._agent_returns.tolist(),
+            agent_crashed=vehicle_crashed_flags(self._env),
         )
 
     def close(self) -> None:
