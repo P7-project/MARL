@@ -5,7 +5,7 @@
   "render_refresh_seconds": 0,
   "agents": 5,
   "env": "simple_spread",
-  "total_steps": 5000000,
+  "total_steps": 500000,
   "gamma": 0.99,
   "update_function": "dqn",
   "reward": "team",
