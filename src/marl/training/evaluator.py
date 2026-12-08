@@ -66,6 +66,8 @@ class EpisodeResult(NamedTuple):
     attacked_cars: list[int]
     attacked_decisions: int
     changed_decisions: int
+    agent_returns: list[float] | None = None  # each car's own return; None if the player does not report it
+    agent_crashed: list[bool] | None = None  # each car crashed at the end; None for envs without vehicles (MPE2)
 
 
 def evaluate_attacked(args: Namespace) -> dict:
@@ -191,7 +193,13 @@ def _run_attacked_episode(
         if result.crashed is not None:
             crashed = bool(crashed) or result.crashed
     return EpisodeResult(
-        episode_return, crashed, result.crashed_fraction, attacked_cars, *player.attack_counts
+        episode_return,
+        crashed,
+        result.crashed_fraction,
+        attacked_cars,
+        *player.attack_counts,
+        agent_returns=result.agent_returns,
+        agent_crashed=result.agent_crashed,
     )
 
 
@@ -217,6 +225,38 @@ def _summarize(epsilon: float, episodes: list[EpisodeResult]) -> dict:
         "episode_crashes": crashes,
         "episode_crashed_fractions": crashed_fractions,
         "episode_attacked_cars": [episode.attacked_cars for episode in episodes],
+        **_split_by_attacked(episodes),
+        "episode_agent_returns": [episode.agent_returns for episode in episodes],
+        "episode_agent_crashed": [episode.agent_crashed for episode in episodes],
+    }
+
+
+def _split_by_attacked(episodes: list[EpisodeResult]) -> dict:
+    """Own returns of the attacked cars and of their teammates, and the teammates' crash rate."""
+    attacked_returns: list[float] = []
+    teammate_returns: list[float] = []
+    teammate_crashes: list[float] = []
+    has_returns: bool = all(episode.agent_returns is not None for episode in episodes)
+    has_crashes: bool = all(episode.agent_crashed is not None for episode in episodes)
+    for episode in episodes:
+        attacked: set[int] = set(episode.attacked_cars)
+        n_agents: int = len(episode.agent_returns or episode.agent_crashed or [])
+        teammates: list[int] = [car for car in range(n_agents) if car not in attacked]
+        if has_returns and attacked:
+            attacked_returns.append(float(np.mean([episode.agent_returns[car] for car in attacked])))
+        if has_returns and teammates:
+            teammate_returns.append(float(np.mean([episode.agent_returns[car] for car in teammates])))
+        if has_crashes and teammates:
+            teammate_crashes.append(float(np.mean([episode.agent_crashed[car] for car in teammates])))
+    return {
+        # per episode the mean own return over the attacked cars, then mean and std over episodes
+        "attacked_return_mean": float(np.mean(attacked_returns)) if attacked_returns else None,
+        "attacked_return_std": float(np.std(attacked_returns)) if attacked_returns else None,
+        # the same over the unattacked cars
+        "teammate_return_mean": float(np.mean(teammate_returns)) if teammate_returns else None,
+        "teammate_return_std": float(np.std(teammate_returns)) if teammate_returns else None,
+        # per episode the share of unattacked cars crashed at the end, then mean over episodes
+        "teammate_crash_rate": float(np.mean(teammate_crashes)) if teammate_crashes else None,
     }
 
 
@@ -227,10 +267,20 @@ def _print_result(result: dict, attacked_agents: int, n_agents: int) -> None:
     crash_text: str = "n/a" if crash_rate is None else f"{crash_rate:.3f}"
     fraction: float | None = result["crashed_fraction"]
     fraction_text: str = "n/a" if fraction is None else f"{fraction:.3f}"
+    attacked_return: str = _optional_text(result["attacked_return_mean"], ".2f")
+    teammate_return: str = _optional_text(result["teammate_return_mean"], ".2f")
+    teammate_crash: str = _optional_text(result["teammate_crash_rate"], ".3f")
     print(
         f"attacked={attacked_agents}/{n_agents}, eps={result['epsilon']:g}: "
         f"return={result['return_mean']:.2f} +/- {result['return_std']:.2f}, "
         f"crash_rate={crash_text}, crashed_fraction={fraction_text}, "
-        f"changed_actions={changed_text}",
+        f"changed_actions={changed_text}, "
+        f"attacked_return={attacked_return}, teammate_return={teammate_return}, "
+        f"teammate_crash_rate={teammate_crash}",
         flush=True,
     )
+
+
+def _optional_text(value: float | None, number_format: str) -> str:
+    """The formatted value, or n/a when it is None."""
+    return "n/a" if value is None else format(value, number_format)
