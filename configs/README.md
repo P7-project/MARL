@@ -9,25 +9,25 @@ All highway and intersection configs use per-car episode ending and individual r
 
 | File | Mode | Environment |
 |---|---|---|
-| `dqn_highway_individual_per_car.json` | `dqn` (vanilla MARL DQN baseline) | highway, 3 agents |
-| `wocar_dqn_highway_individual_per_car.json` | `wocar_dqn` | highway, 3 agents |
+| `test/dqn_highway_individual_per_car.json` | `dqn` (vanilla MARL DQN baseline) | highway, 3 agents |
+| `test/wocar_dqn_highway_individual_per_car.json` | `wocar_dqn` | highway, 3 agents |
 | `dqn_intersection_individual_per_car.json` | `dqn` (vanilla MARL DQN baseline) | intersection, 2 agents |
 | `wocar_dqn_intersection_individual_per_car.json` | `wocar_dqn` | intersection, 2 agents |
-| `wocar_dqn_simple_spread_3agents_1M.json` | `wocar_dqn` | Simple Spread, 3 agents |
+| `test/wocar_dqn_simple_spread_3agents_1M.json` | `wocar_dqn` | Simple Spread, 3 agents |
 
 ## How to use
 
 Run from the repository root:
 
 ```bash
-uv run scripts/train.py --config configs/wocar_dqn_highway_individual_per_car.json
+uv run scripts/train.py --config configs/test/wocar_dqn_highway_individual_per_car.json
 ```
 
 - Values in the file replace the defaults of `build_parser` in `scripts/train.py`.
 - Flags given on the command line override the file. For a short test run of the example:
 
   ```bash
-  uv run scripts/train.py --config configs/wocar_dqn_highway_individual_per_car.json --total-steps 6000 --warmup 500
+  uv run scripts/train.py --config configs/test/wocar_dqn_highway_individual_per_car.json --total-steps 6000 --warmup 500
   ```
 
 - Keys are the argparse dest names: the flag without the leading `--`, with `-` replaced by `_`.
@@ -42,7 +42,7 @@ uv run scripts/train.py --config configs/wocar_dqn_highway_individual_per_car.js
 
 ## How to make a new config
 
-1. Copy the example: `cp configs/wocar_dqn_highway_individual_per_car.json configs/<new_name>.json`.
+1. Copy the example: `cp configs/test/wocar_dqn_highway_individual_per_car.json configs/<new_name>.json`.
 2. Change the values you need, and add keys from the table below. Keys you leave out keep their default.
 3. Use one file per experiment, named after what it runs (mode, environment, the setting that differs).
 

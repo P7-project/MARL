@@ -9,10 +9,10 @@ import optuna
 import pytest
 
 ROOT: Path = Path(__file__).resolve().parents[1]
-CONFIG: str = str(ROOT / "configs" / "wocar_dqn_highway_individual_per_car.json")
-VANILLA_CONFIG: str = str(ROOT / "configs" / "dqn_highway_individual_per_car.json")
-WOCAR_CONFIG: str = str(ROOT / "configs" / "wocar_dqn_highway_individual_per_car.json")  # same setup as VANILLA_CONFIG
-MPE_CONFIG: str = str(ROOT / "configs" / "wocar_dqn_simple_spread_3agents_1M.json")
+CONFIG: str = str(ROOT / "configs" / "test" / "wocar_dqn_highway_individual_per_car.json")
+VANILLA_CONFIG: str = str(ROOT / "configs" / "test" / "dqn_highway_individual_per_car.json")
+WOCAR_CONFIG: str = str(ROOT / "configs" / "test" / "wocar_dqn_highway_individual_per_car.json")  # same setup as VANILLA_CONFIG
+MPE_CONFIG: str = str(ROOT / "configs" / "test" / "wocar_dqn_simple_spread_3agents_1M.json")
 FIXED_PARAMS: dict = {"kappa_reg": 0.3, "dqn_kappa_wst_final": 0.7}
 VANILLA_PARAMS: dict = {"lr": 3e-4, "batch_size": 32, "hidden": 64, "tau": 0.01}
 

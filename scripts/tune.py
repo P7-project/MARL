@@ -6,7 +6,7 @@ learning settings together. The environment, reward, and training budget stay fi
     uv run scripts/tune.py --study-name wocar_highway_all_clean --tune-all \\
         --config configs/wocar_dqn_highway_indvidual.json --n-trials 30 --seeds 0 1 2
 
-For MPE2 Simple Spread, use configs/wocar_dqn_simple_spread_3agents_1M.json and a
+For MPE2 Simple Spread, use configs/test/wocar_dqn_simple_spread_3agents_1M.json and a
 separate study name. --total-steps can override the config's training budget.
 
 Every completed trial saves a config. To train plain DQN with the winning WocaR
