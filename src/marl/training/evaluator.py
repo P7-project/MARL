@@ -13,6 +13,7 @@ import torch
 from torch import Tensor
 
 from ..attacks.registry import ObservationAttack, build_attack
+from ..env import checkpoint_env_name
 from ..rendering import PolicyPlayer, StepResult, evaluate_in_windows
 from .attack_logging import (
     RESULTS_FILE,
@@ -21,11 +22,12 @@ from .attack_logging import (
     log_attack_result,
     reserve_attack_folder,
 )
+from ..algorithms import DQN_ALGORITHMS, Algorithm
 
 if TYPE_CHECKING:
     from ..woca_r_rl.dqn import DqnPlayer
 
-ATTACK_ALGORITHM: str = "wocar_dqn"
+DEFAULT_ALGORITHM: str = Algorithm.MAPPO.value  
 ATTACK_RNG_STREAM: int = 1  # keeps the car shuffling independent of the env seeds
 DEFAULT_ALGORITHM: str = "mappo"  # for checkpoints saved before the field existed
 
@@ -45,13 +47,13 @@ def _build_player(checkpoint_path: str) -> PolicyPlayer:
 
 def _builder_for(algorithm: str) -> Callable[[dict], PolicyPlayer]:
     # Imported lazily, so evaluating one algorithm doesn't import the others' dependencies.
-    if algorithm == "mappo":
+    if algorithm == Algorithm.MAPPO:
         from .trainer import build_mappo_player
         return build_mappo_player
-    if algorithm == "wocar_dqn":
+    if algorithm in DQN_ALGORITHMS:
         from ..woca_r_rl.dqn import build_dqn_player
         return build_dqn_player
-    if algorithm == "wocar_ppo":
+    if algorithm == Algorithm.WOCAR_PPO:
         from ..woca_r_rl.ppo import build_ppo_player
         return build_ppo_player
     raise ValueError(f"Unknown algorithm in checkpoint: {algorithm}")
@@ -59,7 +61,8 @@ def _builder_for(algorithm: str) -> Callable[[dict], PolicyPlayer]:
 
 class EpisodeResult(NamedTuple):
     episode_return: float
-    crashed: bool
+    crashed: bool | None  # None for envs without vehicles (MPE2)
+    crashed_fraction: float | None  # share of the cars crashed at the end of the episode; None if not reported
     attacked_cars: list[int]
     attacked_decisions: int
     changed_decisions: int
@@ -85,25 +88,24 @@ def evaluate_attacked(args: Namespace) -> dict:
     report: dict = {
         "settings": {
             "checkpoint": args.eval,
-            "env": checkpoint.get("dqn_env", "highway"),
+            "algorithm": checkpoint["algorithm"],
+            "env": checkpoint_env_name(checkpoint),
             "n_agents": n_agents,
             "attack": args.attack,
             "attacked_agents": attacked_agents,
             "epsilons": epsilons,
             "episodes": args.eval_episodes,
             "seed": args.seed,
+            "episode_ending": checkpoint.get("episode_ending"),
         },
         "results": [],
     }
 
     run_name: str = args.run_name or default_run_name(args.attack, attacked_agents, n_agents)
     folder: Path = reserve_attack_folder(args.logdir, run_name)
-    print(f"Attack evaluation folder: {folder}", flush=True)
-    player: DqnPlayer = _builder_for(ATTACK_ALGORITHM)(
-            checkpoint,
-            render=args.render,
-            render_agents=args.render_agents,
-            screen_width=800,
+    print(f"Attack evaluation folder: {folder}", flush=True) 
+    player: DqnPlayer = _builder_for(checkpoint["algorithm"])(
+        checkpoint, render=args.render, render_agents=args.render_agents, screen_width=800,
             screen_height=300
     )
     writer = create_attack_writer(folder)
@@ -141,10 +143,12 @@ def attacked_cars_per_episode(
 
 
 def _checked_agent_count(checkpoint: dict) -> int:
-    """Number of cars in the checkpoint; only WocaR-DQN can be attacked."""
+    """Number of cars in the checkpoint; only WocaR-DQN and vanilla DQN can be attacked."""
     algorithm: str = checkpoint.get("algorithm", DEFAULT_ALGORITHM)
-    if algorithm != ATTACK_ALGORITHM:
-        raise ValueError(f"--attack only supports {ATTACK_ALGORITHM} checkpoints, got {algorithm}")
+    if algorithm not in DQN_ALGORITHMS:
+        raise ValueError(
+            f"--attack only supports {' and '.join(DQN_ALGORITHMS)} checkpoints, got {algorithm}"
+        )
     return checkpoint["n_agents"]
 
 
@@ -180,29 +184,39 @@ def _run_attacked_episode(
     player.start_episode(seed=env_seed)
 
     episode_return: float = 0.0
-    crashed: bool = False
+    crashed: bool | None = None
     result: StepResult = StepResult(finished=False, reward=0.0)
     while not result.finished:
         result = player.step()
         episode_return += result.reward
-        crashed = crashed or bool(result.crashed)
-    return EpisodeResult(episode_return, crashed, attacked_cars, *player.attack_counts)
+        if result.crashed is not None:
+            crashed = bool(crashed) or result.crashed
+    return EpisodeResult(
+        episode_return, crashed, result.crashed_fraction, attacked_cars, *player.attack_counts
+    )
 
 
 def _summarize(epsilon: float, episodes: list[EpisodeResult]) -> dict:
     """Averages over the episodes, plus the per-episode values."""
     returns: list[float] = [episode.episode_return for episode in episodes]
-    crashes: list[bool] = [episode.crashed for episode in episodes]
+    crashes: list[bool | None] = [episode.crashed for episode in episodes]
+    has_crashes: bool = all(crashed is not None for crashed in crashes)
+    crashed_fractions: list[float | None] = [episode.crashed_fraction for episode in episodes]
+    has_fractions: bool = all(fraction is not None for fraction in crashed_fractions)
     attacked: int = sum(episode.attacked_decisions for episode in episodes)
     changed: int = sum(episode.changed_decisions for episode in episodes)
     return {
         "epsilon": epsilon,
         "return_mean": float(np.mean(returns)),
         "return_std": float(np.std(returns)),
-        "crash_rate": float(np.mean(crashes)),
+        # episodes with at least one crash
+        "crash_rate": float(np.mean(crashes)) if has_crashes else None,
+        # mean share of crashed cars
+        "crashed_fraction": float(np.mean(crashed_fractions)) if has_fractions else None,
         "changed_action_rate": changed / attacked if attacked > 0 else None,
         "episode_returns": returns,
         "episode_crashes": crashes,
+        "episode_crashed_fractions": crashed_fractions,
         "episode_attacked_cars": [episode.attacked_cars for episode in episodes],
     }
 
@@ -210,9 +224,14 @@ def _summarize(epsilon: float, episodes: list[EpisodeResult]) -> dict:
 def _print_result(result: dict, attacked_agents: int, n_agents: int) -> None:
     changed: float | None = result["changed_action_rate"]
     changed_text: str = "n/a" if changed is None else f"{changed:.3f}"
+    crash_rate: float | None = result["crash_rate"]
+    crash_text: str = "n/a" if crash_rate is None else f"{crash_rate:.3f}"
+    fraction: float | None = result["crashed_fraction"]
+    fraction_text: str = "n/a" if fraction is None else f"{fraction:.3f}"
     print(
         f"attacked={attacked_agents}/{n_agents}, eps={result['epsilon']:g}: "
         f"return={result['return_mean']:.2f} +/- {result['return_std']:.2f}, "
-        f"crash_rate={result['crash_rate']:.3f}, changed_actions={changed_text}",
+        f"crash_rate={crash_text}, crashed_fraction={fraction_text}, "
+        f"changed_actions={changed_text}",
         flush=True,
     )

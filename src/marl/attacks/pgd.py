@@ -6,6 +6,8 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
+from .bounds import DEFAULT_OBSERVATION_BOUNDS
+
 PGD_STEPS: int = 10
 
 
@@ -23,9 +25,18 @@ class PgdAttack:
         epsilon: float,
         attacked_mask: Tensor,
         obs_dim: int,
+        *,
+        observation_bounds: tuple[float, float] = DEFAULT_OBSERVATION_BOUNDS,
     ) -> Tensor:
         return pgd(
-            q_network, actor_obs, epsilon, attacked_mask, obs_dim, self._generator, self._steps
+            q_network,
+            actor_obs,
+            epsilon,
+            attacked_mask,
+            obs_dim,
+            self._generator,
+            self._steps,
+            observation_bounds=observation_bounds,
         )
 
 
@@ -40,12 +51,17 @@ def pgd_gradient(q_network: nn.Module, actor_obs: Tensor, clean_actions: Tensor)
 
 
 def pgd_step(
-    adversarial: Tensor, clean: Tensor, gradient: Tensor, step_size: float, epsilon: float
+    adversarial: Tensor,
+    clean: Tensor,
+    gradient: Tensor,
+    step_size: float,
+    epsilon: float,
+    observation_bounds: tuple[float, float] = DEFAULT_OBSERVATION_BOUNDS,
 ) -> Tensor:
-    """One signed ascent step, projected to the L-inf eps-ball around clean and clamped to [-1, 1]."""
+    """One signed ascent step, projected to the L-inf eps-ball around clean and clamped to observation_bounds."""
     stepped: Tensor = adversarial + step_size * gradient.sign()
     projected: Tensor = clean + (stepped - clean).clamp(-epsilon, epsilon)
-    return projected.clamp(-1.0, 1.0)
+    return projected.clamp(*observation_bounds)
 
 
 def pgd(
@@ -56,6 +72,8 @@ def pgd(
     obs_dim: int,
     generator: torch.Generator | None = None,
     steps: int = PGD_STEPS,
+    *,
+    observation_bounds: tuple[float, float] = DEFAULT_OBSERVATION_BOUNDS,
 ) -> Tensor:
     """Untargeted PGD on the first obs_dim features of the attacked cars; agent IDs stay unchanged."""
     clean: Tensor = actor_obs.detach()
@@ -73,13 +91,18 @@ def pgd(
     adversarial_rows: Tensor = clean_rows.clone()
     adversarial_rows[:, :obs_dim] = (
         clean_obs + epsilon * (2.0 * noise.to(clean_obs.device) - 1.0)
-    ).clamp(-1.0, 1.0)
+    ).clamp(*observation_bounds)
 
     step_size: float = epsilon / steps
     for _ in range(steps):
         gradient: Tensor = pgd_gradient(q_network, adversarial_rows, clean_actions)
         adversarial_rows[:, :obs_dim] = pgd_step(
-            adversarial_rows[:, :obs_dim], clean_obs, gradient[:, :obs_dim], step_size, epsilon
+            adversarial_rows[:, :obs_dim],
+            clean_obs,
+            gradient[:, :obs_dim],
+            step_size,
+            epsilon,
+            observation_bounds,
         )
     perturbed[rows] = adversarial_rows
     return perturbed

@@ -4,6 +4,7 @@ from typing import Callable, Protocol
 
 from torch import Tensor, nn
 
+from .bounds import DEFAULT_OBSERVATION_BOUNDS
 from .min_best_fgsm import min_best_fgsm
 from .pgd import PgdAttack
 from .random_noise import RandomNoiseAttack
@@ -19,8 +20,10 @@ class ObservationAttack(Protocol):
         epsilon: float,
         attacked_mask: Tensor,
         obs_dim: int,
+        *,
+        observation_bounds: tuple[float, float] = DEFAULT_OBSERVATION_BOUNDS,
     ) -> Tensor:
-        """Return the perturbed observations of all cars."""
+        """Return the perturbed observations of all cars, clamped to observation_bounds."""
         ...
 
 
