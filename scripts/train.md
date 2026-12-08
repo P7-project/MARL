@@ -61,13 +61,15 @@ uv run scripts/train.py --update-function wocar_dqn --env intersection \
     --agents 2 --total-steps 5000 --warmup 500 --render
 ```
 
-The paper experiments run from config files in `configs/` (per-car ending, individual rewards), e.g. `uv run scripts/train.py --config configs/test/wocar_dqn_highway_individual_per_car.json`. The five files:
+The paper experiments run from the config files in `configs/highway/`, `configs/intersection/` and `configs/mpe/`. There is one file per model and number of agents, named `<model>-<env>-<n>.json`: model `dqn` (vanilla DQN) or `wocar` (WocaR-DQN), env `high`, `inter` or `mpe`, and n 1, 3 or 5 agents. Example:
 
-- `configs/test/dqn_highway_individual_per_car.json`: vanilla DQN, highway, 3 agents.
-- `configs/test/wocar_dqn_highway_individual_per_car.json`: WocaR-DQN, highway, 3 agents.
-- `configs/dqn_intersection_individual_per_car.json`: vanilla DQN, intersection, 2 agents.
-- `configs/wocar_dqn_intersection_individual_per_car.json`: WocaR-DQN, intersection, 2 agents.
-- `configs/test/wocar_dqn_simple_spread_3agents_1M.json`: WocaR-DQN, Simple Spread, 3 agents.
+```bash
+uv run scripts/train.py --config configs/intersection/wocar-inter-3.json --run-name wocar-inter-3
+```
+
+Both models use the same learning settings: the code defaults, 5M steps and double DQN, with individual rewards (`reward: team`, `team_weight: 0`) and per-car ending on highway and intersection. The WocaR files add `kappa_reg` 0.02, `regularizer_margin` 1, `dqn_kappa_wst_final` 0.5, `kappa_wst_start_fraction` 1/3, and `eps_final` 0.025 (highway, intersection) or 0.05 (mpe).
+
+`configs/test/` holds the small configs the tests load. Do not use them for experiments.
 
 ## Which arguments each mode reads
 
@@ -146,7 +148,7 @@ Both ramps start at step 0 and end at `--total-steps`. That window is our choice
 
 Defaults are placeholders, not paper values, unless the row says so.
 
-`dqn` (vanilla DQN) reads `--env`, `--hidden`, `--tau`, `--double-dqn`, `--lr`, `--buffer-size`, `--warmup`, `--batch-size` and `--explore-*` the same way, for its single network `Q` and target `Q'`. Example: `uv run scripts/train.py --config configs/test/dqn_highway_individual_per_car.json`.
+`dqn` (vanilla DQN) reads `--env`, `--hidden`, `--tau`, `--double-dqn`, `--lr`, `--buffer-size`, `--warmup`, `--batch-size` and `--explore-*` the same way, for its single network `Q` and target `Q'`. Example: `uv run scripts/train.py --config configs/highway/dqn-high-3.json`.
 
 | Argument | Default | Meaning |
 |---|---|---|

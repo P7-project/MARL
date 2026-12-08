@@ -5,29 +5,25 @@ It replaces a long command line and keeps the settings of an experiment in one p
 
 ## Files
 
-All highway and intersection configs use per-car episode ending and individual rewards (`reward: team` with `team_weight: 0`, so each agent learns only from its own reward).
-
-| File | Mode | Environment |
-|---|---|---|
-| `test/dqn_highway_individual_per_car.json` | `dqn` (vanilla MARL DQN baseline) | highway, 3 agents |
-| `test/wocar_dqn_highway_individual_per_car.json` | `wocar_dqn` | highway, 3 agents |
-| `dqn_intersection_individual_per_car.json` | `dqn` (vanilla MARL DQN baseline) | intersection, 2 agents |
-| `wocar_dqn_intersection_individual_per_car.json` | `wocar_dqn` | intersection, 2 agents |
-| `test/wocar_dqn_simple_spread_3agents_1M.json` | `wocar_dqn` | Simple Spread, 3 agents |
+- `highway/`, `intersection/`, `mpe/`: the paper experiments. One file per model and number of agents, named `<model>-<env>-<n>.json`: model `dqn` (vanilla MARL DQN baseline) or `wocar` (WocaR-DQN), env `high`, `inter` or `mpe`, and n 1, 3 or 5 agents.
+  Both models use the same learning settings: the code defaults, 5M steps and double DQN, with individual rewards (`reward: team`, `team_weight: 0`) and per-car ending on highway and intersection.
+  The WocaR files add `kappa_reg` 0.02, `regularizer_margin` 1, `dqn_kappa_wst_final` 0.5, `kappa_wst_start_fraction` 1/3, and `eps_final` 0.025 (highway, intersection) or 0.05 (mpe).
+- `test/`: the small configs the tests load. Do not use them for experiments.
+- Older or scratch configs, not used in the paper: `old/`, `mpe_runs/`, `optuna_intersection.json`, `dqn-high-ind-per-3.json`, `dqn-high-ind-per-3-regfix.json`, `wocar-int-ind-per-5.json`, `wocar-int-team-per-3.json`.
 
 ## How to use
 
 Run from the repository root:
 
 ```bash
-uv run scripts/train.py --config configs/test/wocar_dqn_highway_individual_per_car.json
+uv run scripts/train.py --config configs/intersection/wocar-inter-1.json
 ```
 
 - Values in the file replace the defaults of `build_parser` in `scripts/train.py`.
 - Flags given on the command line override the file. For a short test run of the example:
 
   ```bash
-  uv run scripts/train.py --config configs/test/wocar_dqn_highway_individual_per_car.json --total-steps 6000 --warmup 500
+  uv run scripts/train.py --config configs/intersection/wocar-inter-1.json --total-steps 6000 --warmup 500
   ```
 
 - Keys are the argparse dest names: the flag without the leading `--`, with `-` replaced by `_`.
@@ -42,7 +38,7 @@ uv run scripts/train.py --config configs/test/wocar_dqn_highway_individual_per_c
 
 ## How to make a new config
 
-1. Copy the example: `cp configs/test/wocar_dqn_highway_individual_per_car.json configs/<new_name>.json`.
+1. Copy the example: `cp configs/intersection/wocar-inter-1.json configs/<new_name>.json`.
 2. Change the values you need, and add keys from the table below. Keys you leave out keep their default.
 3. Use one file per experiment, named after what it runs (mode, environment, the setting that differs).
 

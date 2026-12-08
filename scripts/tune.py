@@ -4,7 +4,7 @@ To tune WocaR-DQN first, add --tune-all to search its shared DQN and WocaR-speci
 learning settings together. The environment, reward, and training budget stay fixed:
 
     uv run scripts/tune.py --study-name wocar_highway_all_clean --tune-all \\
-        --config configs/wocar_dqn_highway_indvidual.json --n-trials 30 --seeds 0 1 2
+        --config configs/test/wocar_dqn_highway_individual_per_car.json --n-trials 30 --seeds 0 1 2
 
 For MPE2 Simple Spread, use configs/test/wocar_dqn_simple_spread_3agents_1M.json and a
 separate study name. --total-steps can override the config's training budget.
@@ -19,7 +19,7 @@ To select shared settings using vanilla DQN first:
    searched (SHARED_KNOBS: lr, batch_size, hidden, tau), on the clean return alone.
 
        uv run scripts/tune.py --study-name dqn_highway --n-trials 30 --seeds 0 1 2 \\
-           --config configs/dqn_highway_individual.json --total-steps 200000
+           --config configs/test/dqn_highway_individual_per_car.json --total-steps 200000
 
 2. Tune WocaR-DQN with the shared knobs taken from the chosen vanilla trial. Every
    finished trial writes its settings to <logdir>/<study>/trial_NNNN_config.json;
@@ -30,7 +30,7 @@ To select shared settings using vanilla DQN first:
 
        uv run scripts/tune.py --study-name wocar_highway --n-trials 30 --seeds 0 1 2 \\
            --shared-from runs/optuna/dqn_highway/trial_0007_config.json \\
-           --config configs/wocar_dqn_highway_indvidual.json --total-steps 200000
+           --config configs/test/wocar_dqn_highway_individual_per_car.json --total-steps 200000
 
 Use scripts/evaluate.py for attack evaluation after choosing a config. Options this
 script does not know are passed to the training parser of train.py. Running the same
