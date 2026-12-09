@@ -13,7 +13,7 @@ from highway_env.envs.intersection_env import ConnectedLaneMultiAgentIntersectio
 from highway_env.vehicle.controller import ControlledVehicle
 
 from .reward_funcs import get_reward_function
-from .simple_spread import SimpleSpreadEnv
+from .simple_spread import DEFAULT_SIMPLE_SPREAD_TEAM_WEIGHT, SimpleSpreadEnv
 
 DEFAULT_ENV_NAME: str = "highway"  # CLI default; simple_spread is opt-in with --env
 LEGACY_ENV_NAME: str = "highway"  # for checkpoints saved before the env was recorded
@@ -222,7 +222,7 @@ class EnvSpec(NamedTuple):
     """What the training and attack code needs to know about one team environment."""
 
     observation_bounds: tuple[float, float]  # range the attacks clamp perturbed observations to
-    has_reward_options: bool  # whether --reward and --team-weight apply
+    has_reward_options: bool  # whether --reward applies
     per_agent_termination: bool  # agents finish separately (MAPPO needs one shared episode end)
 
 
@@ -260,7 +260,8 @@ def make_env(
 ) -> gym.Env:
     """Build the named team environment with one observation and action per agent.
 
-    The reward options apply only to the driving envs; Simple Spread ignores them.
+    --reward applies only to the driving envs. team_weight applies to every env: for
+    Simple Spread it sets MPE2's local_ratio = 1 - team_weight.
     render_agents (camera views in the window) only applies to highway.
     episode_ending applies only to highway; intersection always ends per car and
     Simple Spread has no cars, so it rejects any episode_ending.
@@ -274,7 +275,12 @@ def make_env(
             raise ValueError(
                 f"simple_spread has no cars; episode_ending must not be set, got {episode_ending}"
             )
-        return SimpleSpreadEnv(n_agents, render_mode=render_mode)
+        simple_spread_team_weight: float = (
+            DEFAULT_SIMPLE_SPREAD_TEAM_WEIGHT if team_weight is None else team_weight
+        )
+        return SimpleSpreadEnv(
+            n_agents, render_mode=render_mode, team_weight=simple_spread_team_weight
+        )
     if name == "intersection" and episode_ending == EpisodeEnding.FLEET:
         raise ValueError("intersection always ends per car; episode_ending fleet is not supported")
     if name == "intersection":

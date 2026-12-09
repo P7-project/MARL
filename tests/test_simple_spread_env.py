@@ -24,6 +24,7 @@ from src.marl.env import (
 from src.marl.models import Actor
 from src.marl.rendering import PolicyPlayer, StepResult
 from src.marl.simple_spread import (
+    DEFAULT_SIMPLE_SPREAD_TEAM_WEIGHT,
     SIMPLE_SPREAD_MAX_CYCLES,
     SimpleSpreadEnv,
     simple_spread_obs_dim,
@@ -47,10 +48,10 @@ SEED: int = 3
 OBS_DIM: int = simple_spread_obs_dim(N_AGENTS)  # MPE2's obs without the communication features
 
 
-def _reference_env(n_agents: int) -> ParallelEnv[str, np.ndarray, int]:
+def _reference_env(n_agents: int, local_ratio: float = 0.0) -> ParallelEnv[str, np.ndarray, int]:
     return simple_spread_v3.parallel_env(
         N=n_agents,
-        local_ratio=0.0,
+        local_ratio=local_ratio,
         max_cycles=SIMPLE_SPREAD_MAX_CYCLES,
         continuous_actions=False,
     )
@@ -58,6 +59,20 @@ def _reference_env(n_agents: int) -> ParallelEnv[str, np.ndarray, int]:
 
 def _actions(step: int, n_agents: int) -> tuple[int, ...]:
     return tuple((step + agent) % N_ACTIONS for agent in range(n_agents))
+
+
+def _assert_rewards_match_reference(
+    env: SimpleSpreadEnv, reference: ParallelEnv[str, np.ndarray, int]
+) -> None:
+    """Step both envs with the same seed and actions; the rewards must agree in agent order."""
+    env.reset(seed=SEED)
+    reference.reset(seed=SEED)
+    names = [f"agent_{index}" for index in range(N_AGENTS)]
+    for step in range(3):
+        actions = _actions(step, N_AGENTS)
+        _, rewards, _, _, _ = env.step(actions)
+        _, reference_rewards, _, _, _ = reference.step(dict(zip(names, actions)))
+        assert rewards == pytest.approx([reference_rewards[name] for name in names])
 
 
 def test_make_env_builds_simple_spread_with_one_space_per_agent() -> None:
@@ -79,7 +94,7 @@ def test_make_env_builds_simple_spread_with_one_space_per_agent() -> None:
         env.close()
 
 
-def test_step_matches_mpe2_in_agent_order_and_counts_the_shared_reward_once() -> None:
+def test_step_returns_the_mpe2_rewards_in_agent_order() -> None:
     env = SimpleSpreadEnv(N_AGENTS)
     reference = _reference_env(N_AGENTS)
     try:
@@ -91,17 +106,46 @@ def test_step_matches_mpe2_in_agent_order_and_counts_the_shared_reward_once() ->
 
         for step in range(3):
             actions = _actions(step, N_AGENTS)
-            obs, reward, terminated, truncated, _ = env.step(actions)
-            reference_obs, rewards, _, _, _ = reference.step(dict(zip(names, actions)))
+            obs, rewards, terminated, truncated, _ = env.step(actions)
+            reference_obs, reference_rewards, _, _, _ = reference.step(
+                dict(zip(names, actions))
+            )
 
             for agent_obs, name in zip(obs, names):
                 np.testing.assert_array_equal(agent_obs, reference_obs[name][:OBS_DIM])
-            # local_ratio=0: every agent gets the same global reward, reported once.
-            assert len({rewards[name] for name in names}) == 1
-            assert reward == pytest.approx(rewards["agent_0"])
-            assert reward < 0.0
+            # One reward per agent, in agent order, as MPE2 computes them.
+            assert rewards == pytest.approx([reference_rewards[name] for name in names])
+            # The default weight is 1 (local_ratio 0), so everyone gets the shared reward.
+            assert len(set(rewards)) == 1
+            assert rewards[0] < 0.0
             assert not terminated
             assert not truncated
+    finally:
+        env.close()
+        reference.close()
+
+
+def test_make_env_maps_team_weight_to_mpe2_local_ratio() -> None:
+    env = make_env(N_AGENTS, name="simple_spread", team_weight=0.25)
+    reference = _reference_env(N_AGENTS, local_ratio=0.75)
+    try:
+        assert isinstance(env, SimpleSpreadEnv)
+        assert env.unwrapped.config["team_reward_weight"] == pytest.approx(0.25)
+        _assert_rewards_match_reference(env, reference)
+    finally:
+        env.close()
+        reference.close()
+
+
+def test_make_env_defaults_simple_spread_to_the_shared_reward() -> None:
+    env = make_env(N_AGENTS, name="simple_spread")
+    reference = _reference_env(N_AGENTS, local_ratio=0.0)
+    try:
+        assert isinstance(env, SimpleSpreadEnv)
+        assert env.unwrapped.config["team_reward_weight"] == pytest.approx(
+            DEFAULT_SIMPLE_SPREAD_TEAM_WEIGHT
+        )
+        _assert_rewards_match_reference(env, reference)
     finally:
         env.close()
         reference.close()
@@ -338,6 +382,7 @@ def test_simple_spread_checkpoint_trains_and_plays_back(
     if update_function != "mappo":
         assert checkpoint["dqn_env"] == "simple_spread"
         assert checkpoint["reward_function"] is None  # Simple Spread has no reward options
+        assert checkpoint["team_weight"] == pytest.approx(1.0)
         assert checkpoint["episode_ending"] is None  # Simple Spread has no cars
     steps, result = _play_one_episode(evaluator._build_player(str(checkpoint_path)))
     assert steps == SIMPLE_SPREAD_MAX_CYCLES
@@ -460,7 +505,7 @@ def test_dqn_modes_learn_from_scaled_simple_spread_rewards(
 
     def record_step(self, action):
         transition = step(self, action)
-        env_rewards.append(transition[1])
+        env_rewards.append(transition[1][0])  # at the default weight every agent's reward is the same
         return transition
 
     monkeypatch.setattr(dqn.ReplayBuffer, "add", record)

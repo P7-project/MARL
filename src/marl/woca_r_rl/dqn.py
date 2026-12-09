@@ -669,11 +669,11 @@ def _reward_function_label(env_name: str, reward_function: str) -> str | None:
 
 
 def _team_weight(env: gym.Env) -> float | None:
-    """The driving env's resolved team weight, or None for envs without one (MPE2)."""
-    unwrapped = env.unwrapped
-    if not isinstance(unwrapped, AbstractEnv):
+    """The env's resolved team reward weight, or None for envs without one."""
+    config: dict = getattr(env.unwrapped, "config", {})
+    if "team_reward_weight" not in config:
         return None
-    return float(unwrapped.config["team_reward_weight"])
+    return float(config["team_reward_weight"])
 
 
 def _episode_ending(env: gym.Env) -> str | None:
