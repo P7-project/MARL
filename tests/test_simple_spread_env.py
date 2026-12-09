@@ -27,7 +27,7 @@ from src.marl.simple_spread import (
     DEFAULT_SIMPLE_SPREAD_TEAM_WEIGHT,
     SIMPLE_SPREAD_MAX_CYCLES,
     SimpleSpreadEnv,
-    simple_spread_contribution_rewards,
+    simple_spread_individual_rewards,
     simple_spread_obs_dim,
 )
 from src.marl.training import evaluator, trainer
@@ -124,19 +124,19 @@ def test_step_returns_the_shared_reward_in_agent_order_by_default() -> None:
         reference.close()
 
 
-def test_contribution_rewards_are_each_agents_marginal_coverage() -> None:
+def test_individual_rewards_are_each_agents_nearest_landmark_distance() -> None:
     agents = np.asarray([[0.0, 0.0], [1.0, 0.0], [10.0, 0.0]])
     landmarks = np.asarray([[0.0, 0.0], [2.0, 0.0], [20.0, 0.0]])
 
-    # Global reward is -(0 + 1 + 10). Removing agents 0 or 1 costs 1 each; removing
-    # agent 2 costs 9 because it is the only one covering the third landmark.
-    assert simple_spread_contribution_rewards(agents, landmarks) == pytest.approx(
-        (1.0, 1.0, 9.0)
+    # Agent 0 sits on a landmark (0), agent 1 is one unit from the nearest (2, 0) and
+    # agent 2 is eight units from it: the far agent gets the lowest reward.
+    assert simple_spread_individual_rewards(agents, landmarks) == pytest.approx(
+        (0.0, -1.0, -8.0)
     )
 
 
 @pytest.mark.parametrize("team_weight", [0.0, 0.25, 0.5, 1.0])
-def test_make_env_blends_the_shared_reward_with_marginal_contributions(
+def test_make_env_blends_the_shared_reward_with_individual_rewards(
     team_weight: float,
 ) -> None:
     env = make_env(N_AGENTS, name="simple_spread", team_weight=team_weight)
@@ -153,10 +153,10 @@ def test_make_env_blends_the_shared_reward_with_marginal_contributions(
             _, rewards, _, _, _ = env.step(actions)
             _, reference_rewards, _, _, _ = reference.step(dict(zip(names, actions)))
             shared_reward = reference_rewards["agent_0"]
-            contributions = simple_spread_contribution_rewards(*_positions(env))
+            individual_rewards = simple_spread_individual_rewards(*_positions(env))
             expected = tuple(
-                team_weight * shared_reward + (1.0 - team_weight) * contribution
-                for contribution in contributions
+                team_weight * shared_reward + (1.0 - team_weight) * individual_reward
+                for individual_reward in individual_rewards
             )
             assert rewards == pytest.approx(expected)
     finally:

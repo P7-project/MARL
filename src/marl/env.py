@@ -261,8 +261,8 @@ def make_env(
     """Build the named team environment with one observation and action per agent.
 
     --reward applies only to the driving envs. team_weight applies to every env: on
-    Simple Spread it mixes the shared coverage reward with each agent's marginal
-    contribution to it.
+    Simple Spread it mixes the shared coverage reward with each agent's distance to
+    its nearest landmark.
     render_agents (camera views in the window) only applies to highway.
     episode_ending applies only to highway; intersection always ends per car and
     Simple Spread has no cars, so it rejects any episode_ending.

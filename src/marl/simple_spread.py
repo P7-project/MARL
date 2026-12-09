@@ -5,35 +5,28 @@ import numpy as np
 from gymnasium import spaces
 from mpe2 import simple_spread_v3
 
-# MPE2's local term is only the collision penalty. The shared reward is turned into
-# per-agent marginal contributions here, so the collision penalty stays disabled.
+# MPE2's local term is only the collision penalty. The shared reward is replaced by
+# each agent's own nearest-landmark distance here, so the collision penalty stays
+# disabled.
 SIMPLE_SPREAD_LOCAL_RATIO: float = 0.0
 DEFAULT_SIMPLE_SPREAD_TEAM_WEIGHT: float = 1.0
 SIMPLE_SPREAD_MAX_CYCLES: int = 25  # MPE2 default episode length
 
 
-def simple_spread_contribution_rewards(
+def simple_spread_individual_rewards(
     agent_positions: np.ndarray, landmark_positions: np.ndarray
 ) -> tuple[float, ...]:
-    """Each agent's marginal contribution to the shared landmark-coverage reward.
+    """Each agent's negative distance to its nearest landmark.
 
     The shared reward is G = -sum over landmarks of the closest agent's distance.
-    Agent i's contribution is G(all agents) - G(all agents except i), the amount of
-    coverage that would be lost without it. An agent that is not closest to any
-    landmark contributes 0.
+    Agent i's individual reward is -min over landmarks of the distance from agent i to
+    that landmark, the coverage the agent provides on its own. It is highest (least
+    negative) when the agent sits on a landmark and falls as the agent moves away.
     """
     distances = np.linalg.norm(
         agent_positions[:, None, :] - landmark_positions[None, :, :], axis=-1
     )
-    global_reward = -float(distances.min(axis=0).sum())
-    contributions: list[float] = []
-    for agent in range(distances.shape[0]):
-        others = np.delete(distances, agent, axis=0)
-        reward_without_agent = (
-            0.0 if others.size == 0 else -float(others.min(axis=0).sum())
-        )
-        contributions.append(global_reward - reward_without_agent)
-    return tuple(contributions)
+    return tuple(-float(distances[agent].min()) for agent in range(distances.shape[0]))
 
 
 def simple_spread_obs_dim(n_agents: int) -> int:
@@ -56,7 +49,7 @@ class SimpleSpreadEnv(gym.Env[TeamObs, TeamAction]):
     Observations and actions are tuples in the fixed order agent_0 ... agent_{N-1}.
     Observations leave out MPE2's always-zero communication features.
     The reward is one value per agent, in agent order. team_weight mixes the shared
-    landmark-coverage reward (1) with each agent's marginal contribution to it (0).
+    landmark-coverage reward (1) with each agent's own nearest-landmark distance (0).
     Termination and truncation stay separate, so time limits can be bootstrapped.
     """
 
@@ -126,7 +119,7 @@ class SimpleSpreadEnv(gym.Env[TeamObs, TeamAction]):
         self._env.close()
 
     def _agent_rewards(self, global_reward: float) -> tuple[float, ...]:
-        """Blend the shared reward with each agent's marginal coverage contribution."""
+        """Blend the shared reward with each agent's nearest-landmark coverage."""
         weight: float = self.config["team_reward_weight"]
         if weight == 1.0:
             return (global_reward,) * len(self._agent_names)
@@ -138,12 +131,12 @@ class SimpleSpreadEnv(gym.Env[TeamObs, TeamAction]):
         landmark_positions = np.asarray(
             [landmark.state.p_pos for landmark in world.landmarks]
         )
-        contributions = simple_spread_contribution_rewards(
+        individual_rewards = simple_spread_individual_rewards(
             agent_positions, landmark_positions
         )
         return tuple(
-            weight * global_reward + (1.0 - weight) * contribution
-            for contribution in contributions
+            weight * global_reward + (1.0 - weight) * individual_reward
+            for individual_reward in individual_rewards
         )
 
     def _kept_space(self, space: spaces.Space) -> spaces.Box:
