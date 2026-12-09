@@ -8,7 +8,7 @@ Three training modes share one entry point (`scripts/train.py`, selected with `-
 | `wocar_dqn` | WocaR-DQN | highway (default), MPE2 Simple Spread or intersection, discrete actions |
 | `wocar_ppo` | WocaR-PPO | single-agent MuJoCo, continuous actions |
 
-`--env` selects the team environment (`simple_spread`, `highway`, `intersection`). On Simple Spread, `--team-weight` mixes the shared landmark-coverage reward with each agent's marginal contribution to it: the default 1 keeps the shared reward, and 0 gives every agent its own contribution (coverage lost if that agent were removed). MPE2's collision penalty stays disabled. See [`scripts/train.md`](scripts/train.md#environments---env) for the reward and episode settings.
+`--env` selects the team environment (`simple_spread`, `highway`, `intersection`). On Simple Spread, `--team-weight` mixes the shared landmark-coverage reward with each agent's distance to its nearest landmark: the default 1 keeps the shared reward, and 0 gives every agent only its own distance to its nearest landmark (highest when the agent sits on a landmark). MPE2's collision penalty stays disabled. See [`scripts/train.md`](scripts/train.md#environments---env) for the reward and episode settings.
 
 ## MAPPO design
 
