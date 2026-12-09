@@ -98,7 +98,7 @@ def build_parser() -> ConfigArgumentParser:
         help=(
             "Weight of the teammates' mean reward in each agent's reward, in [0, 1] "
             "(default: 0.25 for highway, 0.1 for intersection, 1 for simple_spread; "
-            "simple_spread maps it to MPE2 local_ratio = 1 - weight)"
+            "simple_spread mixes the shared reward with each agent's marginal contribution)"
         ),
     )
     parser.add_argument("--kappa-reg", type=float, default=0.1) # Weight of the regularizer term in the actor loss. The paper grid-searches {0.01, 0.03, 0.1, 0.3, 1.0}. "where κ_wst and κ_reg are hyperparameters balancing between natural performance and robustness"
