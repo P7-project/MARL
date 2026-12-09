@@ -256,6 +256,8 @@ def make_env(
     reward_function: str = "team",
     team_weight: float | None = None,
     render_agents: int | None = None,
+    screen_width: int | None = None,
+    screen_height: int | None = None,
     episode_ending: str | None = None,
 ) -> gym.Env:
     """Build the named team environment with one observation and action per agent.
@@ -287,7 +289,14 @@ def make_env(
         return make_intersection_env(n_agents, render_mode, reward_function, team_weight)
     if name == "highway":
         return make_highway_env(
-            n_agents, render_mode, reward_function, team_weight, render_agents, episode_ending
+            n_agents, 
+            render_mode, 
+            reward_function, 
+            team_weight, 
+            render_agents,
+            screen_width,
+            screen_height,
+            episode_ending
         )
     raise ValueError(f"Unknown environment: {name}")
 
@@ -313,6 +322,8 @@ def make_highway_env(
     reward_function: str = "team",
     team_weight: float | None = None,
     render_agents: int | None = None,
+    screen_width: int | None = None,
+    screen_height: int | None = None,
     episode_ending: str | None = None,
 ) -> gym.Env:
     config: dict[str, Any] = {
@@ -344,6 +355,12 @@ def make_highway_env(
         config["episode_ending"] = episode_ending
     if render_agents is not None:
         config["render_agents"] = render_agents
+
+    if screen_width is not None:
+        config["screen_width"] = screen_width
+
+    if screen_height is not None:
+        config["screen_height"] = screen_height
     return gym.make("team-highway-v0", config=config, render_mode=render_mode)
 
 

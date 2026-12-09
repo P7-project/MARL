@@ -105,9 +105,10 @@ def evaluate_attacked(args: Namespace) -> dict:
 
     run_name: str = args.run_name or default_run_name(args.attack, attacked_agents, n_agents)
     folder: Path = reserve_attack_folder(args.logdir, run_name)
-    print(f"Attack evaluation folder: {folder}", flush=True)
+    print(f"Attack evaluation folder: {folder}", flush=True) 
     player: DqnPlayer = _builder_for(checkpoint["algorithm"])(
-        checkpoint, render=args.render, render_agents=args.render_agents
+        checkpoint, render=args.render, render_agents=args.render_agents, screen_width=800,
+            screen_height=300
     )
     writer = create_attack_writer(folder)
     try:

@@ -419,6 +419,7 @@ class ReachableActionEstimator:
             raise RuntimeError("Empty reachable action set; check bounds for NaN or inf.")
         return reachable
 
+
     def _highest_competitor_lower_bound(self, lower: Tensor) -> Tensor:
         """
             [batch, A]: entry (b, i) = max_{j != i} lower[b, j] (-inf if there is one action).
@@ -842,6 +843,8 @@ class DqnPlayer(PolicyPlayer):
         team_weight: float | None = None,
         render: bool = True,
         render_agents: int | None = None,
+        screen_width: int | None = None,
+        screen_height: int | None = None,
         episode_ending: str | None = None,
     ) -> None:
         self._n_agents: int = n_agents
@@ -855,6 +858,8 @@ class DqnPlayer(PolicyPlayer):
             reward_function=reward_function,
             team_weight=team_weight,
             render_agents=render_agents,
+            screen_width=screen_width,
+            screen_height=screen_height,
             episode_ending=episode_ending,
         )
         self._observation_bounds: tuple[float, float] = _observation_bounds(
@@ -967,7 +972,7 @@ class DqnPlayer(PolicyPlayer):
 
 
 def build_dqn_player(
-    checkpoint: dict, render: bool = True, render_agents: int | None = None
+    checkpoint: dict, render: bool = True, render_agents: int | None = None, screen_width: int | None = None, screen_height: int | None = None,
 ) -> DqnPlayer:
     player = DqnPlayer(
         checkpoint["n_agents"],
@@ -980,6 +985,8 @@ def build_dqn_player(
         team_weight=checkpoint.get("team_weight"),
         render=render,
         render_agents=render_agents,
+        screen_width=screen_width,
+        screen_height=screen_height,
         episode_ending=checkpoint.get("episode_ending"),
     )
     algorithm: str = checkpoint.get("algorithm", Algorithm.WOCAR_DQN.value)  
