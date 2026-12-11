@@ -739,6 +739,7 @@ def _build_trainer(
         observation_high=observation_bounds[1],
         regularizer_margin=args.regularizer_margin,
         use_double_dqn=args.double_dqn,
+        bound_method=args.bound_method,
         perturbation_scale=perturbation_scale,
     )
     return WocaRDQNTrainer(vanilla_q, robust_q, worst_attack_q, config)

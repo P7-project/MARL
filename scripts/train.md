@@ -67,7 +67,7 @@ The paper experiments run from the config files in `configs/highway/`, `configs/
 uv run scripts/train.py --config configs/intersection/wocar-inter-3.json --run-name wocar-inter-3
 ```
 
-Both models use the same learning settings: the code defaults, 5M steps and double DQN. Highway and intersection: individual rewards (`reward: team`, `team_weight: 0`) and per-car ending. MPE: the individual Simple Spread reward (`team_weight: 0`, each agent's marginal contribution to the shared coverage reward), and the episode ends for all agents together; the `reward` key in its files is still ignored. The WocaR files add `kappa_reg` 0.02, `regularizer_margin` 1, `dqn_kappa_wst_final` 0.5, `kappa_wst_start_fraction` 1/3, and `eps_final` 0.025 (highway, intersection) or 0.05 (mpe).
+Both models use the same learning settings: the code defaults, 5M steps and double DQN. Highway and intersection: individual rewards (`reward: team`, `team_weight: 0`) and per-car ending. MPE: the individual Simple Spread reward (`team_weight: 0`, each agent's marginal contribution to the shared coverage reward), and the episode ends for all agents together; the `reward` key in its files is still ignored. The WocaR files add `kappa_reg` 0.02, `dqn_kappa_wst_final` 0.5, `kappa_wst_start_fraction` 1/3, and `eps_final` 0.025 (highway, intersection) or 0.02 (mpe), plus `regularizer_margin` 1 (highway, intersection) or 0.1 (mpe). The MPE files also set `bound_method` to CROWN, because IBP is vacuous on Simple Spread.
 
 `configs/test/` holds the small configs the tests load. Do not use them for experiments.
 
@@ -155,7 +155,8 @@ Defaults are placeholders, not paper values, unless the row says so.
 | `--episode-ending` | None | How a highway episode ends; applies to highway only. `fleet`: any crash ends it for every car. `per_car`: a crashed car stops on its own (it stays on the road as a stopped obstacle, and stores no more transitions or reward), and the episode ends when all cars are done or at the time limit. None gives fleet for highway; intersection always ends per car and rejects `fleet`; Simple Spread has no cars and rejects any value. `mappo` rejects `per_car`. Saved in the checkpoint as `episode_ending` (`null` for Simple Spread). Also read by `dqn`. |
 | `--hidden` | 64 | Width of `Q_v`, `Q_phi` and `Q_r`. |
 | `--reward-scale` | per environment | Factor on the rewards the DQN modes learn from; must be positive. Defaults: 0.1 for Simple Spread, 1 otherwise. Logged and evaluated returns stay unscaled. Also read by `dqn`. |
-| `--regularizer-margin` | 1 | Margin `c` of the regularizer hinge (official `hinge_c`). |
+| `--regularizer-margin` | 1 | Margin `c` of the regularizer hinge (official `hinge_c`). A margin of 1 is larger than the Q action spread on Simple Spread, so its configs use 0.1. |
+| `--bound-method` | `IBP` | auto_LiRPA bound propagation method for the `Q_r` interval bounds: `IBP` or `CROWN`. CROWN is tighter but slower; IBP is vacuous on Simple Spread (the bounds are wider than the Q range, so the reachable action set is always all actions), so the MPE configs use CROWN. |
 | `--tau` | 0.005 | Soft-update coefficient for the target `Q_v'`. |
 | `--dqn-kappa-wst-final` | 0.5 | Final value of `kappa_wst`, the weight of `Q_phi` in the `Q_r` target. Paper value. |
 | `--kappa-wst-start-fraction` | 1/3 | Fraction of `--total-steps` before the `kappa_wst` ramp starts. Paper: 0 for the first 2M of 6M steps. |

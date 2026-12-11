@@ -112,6 +112,9 @@ def build_parser() -> ConfigArgumentParser:
 
     # WocaR-DQN only (read by train_dqn)
     parser.add_argument("--regularizer-margin", type=float, default=1)
+    # auto_LiRPA bound propagation method for the Q_r interval bounds. MPE configs use
+    # CROWN because IBP is vacuous there.
+    parser.add_argument("--bound-method", choices=["IBP", "CROWN"], default="IBP")
     parser.add_argument(
         "--reward-scale",
         type=float,

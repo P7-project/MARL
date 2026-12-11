@@ -1,3 +1,4 @@
+from argparse import Namespace
 from dataclasses import replace
 from typing import Literal
 
@@ -16,6 +17,7 @@ from src.marl.woca_r_rl.dqn import (
     SARegularizer,
     WocaRDQNConfig,
     WocaRDQNTrainer,
+    _build_trainer,
 )
 
 STATE_DIM: int = 4
@@ -309,6 +311,21 @@ def test_bounds_propagate_gradients_to_the_bounded_network() -> None:
 
     assert _has_nonzero_gradient(bounded)
 
+
+def test_crown_bounds_are_strictly_tighter_than_ibp_bounds() -> None:
+    epsilon = 0.2
+    states = _random_states()
+    bounded = _bound(_make_mlp(STATE_DIM, NUM_ACTIONS), states)
+    ibp = RobustQBounder(bounded, -1.0, 1.0, None, "IBP").bounds(states, epsilon)
+    crown = RobustQBounder(bounded, -1.0, 1.0, None, "CROWN").bounds(states, epsilon)
+
+    ibp_width = (ibp.upper - ibp.lower).detach()
+    crown_width = (crown.upper - crown.lower).detach()
+
+    assert bool((crown_width <= ibp_width + TOLERANCE).all())
+    assert float(crown_width.mean()) < float(ibp_width.mean())
+
+
 # --------------------------------------------------------------------------- #
 # WocaRDQNTrainer: hand-computed values with constant networks
 # --------------------------------------------------------------------------- #
@@ -488,6 +505,20 @@ def test_zero_perturbation_scale_makes_the_reachable_set_a_single_action() -> No
     assert metrics.mean_reachable_actions == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize("bound_method", ["IBP", "CROWN"])
+def test_bound_method_from_the_arguments_reaches_the_bounder(bound_method: str) -> None:
+    trainer = _build_trainer(
+        STATE_DIM,
+        1,
+        NUM_ACTIONS,
+        _make_train_args(bound_method),
+        torch.device("cpu"),
+    )
+
+    assert trainer._config.bound_method == bound_method
+    assert trainer._bounder._method == bound_method
+
+
 def test_select_action_without_exploration_is_the_greedy_action_of_the_robust_network() -> None:
     trainer = _make_constant_trainer(
         vanilla_values=[0.9, 0.5, 0.1],
@@ -564,6 +595,25 @@ def _make_config(
         observation_high=1.0,
         regularizer_margin=regularizer_margin,
         perturbation_scale=perturbation_scale,
+    )
+
+
+def _make_train_args(bound_method: str) -> Namespace:
+    """The WocaR-DQN arguments _build_trainer reads, with the test's small sizes."""
+    return Namespace(
+        hidden=16,
+        gamma=DISCOUNT,
+        tau=0.005,
+        lr=0.0,
+        double_dqn=False,
+        total_steps=100,
+        warmup=10,
+        eps_final=0.02,
+        kappa_wst_start_fraction=1 / 3,
+        dqn_kappa_wst_final=0.5,
+        kappa_reg=0.02,
+        regularizer_margin=0.1,
+        bound_method=bound_method,
     )
 
 

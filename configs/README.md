@@ -7,7 +7,7 @@ It replaces a long command line and keeps the settings of an experiment in one p
 
 - `highway/`, `intersection/`, `mpe/`: the paper experiments. One file per model and number of agents, named `<model>-<env>-<n>.json`: model `dqn` (vanilla MARL DQN baseline) or `wocar` (WocaR-DQN), env `high`, `inter` or `mpe`, and n 1, 3 or 5 agents.
   Both models use the same learning settings: the code defaults, 5M steps and double DQN. Highway and intersection: individual rewards (`reward: team`, `team_weight: 0`) and per-car ending. MPE: the individual Simple Spread reward (`team_weight: 0`, each agent's marginal contribution to the shared coverage reward), and the episode ends for all agents together; the `reward` key in its files is still ignored.
-  The WocaR files add `kappa_reg` 0.02, `regularizer_margin` 1, `dqn_kappa_wst_final` 0.5, `kappa_wst_start_fraction` 1/3, and `eps_final` 0.025 (highway, intersection) or 0.05 (mpe).
+  The WocaR files add `kappa_reg` 0.02, `dqn_kappa_wst_final` 0.5, `kappa_wst_start_fraction` 1/3, and `eps_final` 0.025 (highway, intersection) or 0.02 (mpe), plus `regularizer_margin` 1 (highway, intersection) or 0.1 (mpe). The MPE files also set `bound_method` to CROWN. IBP is vacuous on Simple Spread (its bounds are wider than the Q range, so the reachable set is always all actions and the regularizer hinge is unsatisfiable), and a margin of 1 is larger than the model's Q action spread.
 - `test/`: the small configs the tests load. Do not use them for experiments.
 - Older or scratch configs, not used in the paper: `old/`, `mpe_runs/`, `optuna_intersection.json`, `dqn-high-ind-per-3.json`, `dqn-high-ind-per-3-regfix.json`, `wocar-int-ind-per-5.json`, `wocar-int-team-per-3.json`.
 
@@ -100,6 +100,7 @@ Defaults are the `build_parser` defaults (see also `scripts/train.md`).
 | `env` | Team environment (`dqn_env` is an older name). | `simple_spread`, `highway`, `intersection` (intersection: wocar_dqn, dqn only) | `highway` | mappo, wocar_dqn, dqn |
 | `lr` | Learning rate. WocaR-DQN: `Q_v`, `Q_phi` and `Q_r`; vanilla DQN: its one Q-network. | float | 1e-4 | wocar_dqn, dqn |
 | `regularizer_margin` | Margin of the regularizer hinge (official `hinge_c`). | float | 1 | wocar_dqn |
+| `bound_method` | auto_LiRPA bound propagation method for the `Q_r` interval bounds. `IBP` is vacuous on Simple Spread, so the MPE configs use `CROWN`. | `IBP`, `CROWN` | `IBP` | wocar_dqn |
 | `reward_scale` | Factor on the rewards the DQN modes learn from; logged and evaluated returns stay unscaled. | float > 0 or `null` | `null` (0.1 for simple_spread, 1 otherwise) | wocar_dqn, dqn |
 | `hidden` | Width of the Q-networks. WocaR-DQN: `Q_v`, `Q_phi` and `Q_r`; vanilla DQN: its one Q-network and its target. | int | 64 | wocar_dqn, dqn |
 | `tau` | Soft-update coefficient for the target network `Q_v'`. | float | 0.005 | wocar_dqn, dqn |

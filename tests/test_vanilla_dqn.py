@@ -287,6 +287,7 @@ def _make_wocar_trainer(use_double_dqn: bool) -> WocaRDQNTrainer:
         dqn_kappa_wst_final=0.5,
         kappa_reg=0.01,
         regularizer_margin=1.0,
+        bound_method="IBP",
     )
     return _build_trainer(PARITY_OBS_DIM, PARITY_AGENTS, NUM_ACTIONS, args, DEVICE)
 
