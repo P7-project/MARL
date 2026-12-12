@@ -15,7 +15,12 @@ from tensorboard.backend.event_processing.event_accumulator import EventAccumula
 from scripts.evaluate import build_parser
 from src.marl.attacks.registry import ATTACK_BUILDERS, ObservationAttack, build_attack
 from src.marl.training import attack_logging
-from src.marl.training.evaluator import attacked_cars_per_episode, evaluate_attacked
+from src.marl.training.evaluator import (
+    EpisodeResult,
+    _summarize,
+    attacked_cars_per_episode,
+    evaluate_attacked,
+)
 from src.marl.woca_r_rl.dqn import DqnPlayer, _build_robust_q, build_dqn_player
 
 N_AGENTS: int = 5
@@ -545,3 +550,108 @@ def test_simple_spread_attacked_evaluation_has_no_crashed_fraction(tmp_path, cap
     assert "crashed_fraction=n/a" in capsys.readouterr().out
     logged = _logged_scalars(tmp_path / "runs" / "attack_evaluation" / "run")
     assert not any("crashed_fraction" in tag for tag in logged)
+
+
+# Attacked cars and teammates
+
+
+def _episode(
+    attacked_cars: list[int], agent_returns: list[float] | None, agent_crashed: list[bool] | None
+) -> EpisodeResult:
+    """An episode with only the per-car values that matter for the split."""
+    team_return: float = float(np.mean(agent_returns)) if agent_returns is not None else 0.0
+    return EpisodeResult(
+        team_return, None, None, attacked_cars, 0, 0,
+        agent_returns=agent_returns, agent_crashed=agent_crashed,
+    )
+
+
+def test_summary_splits_attacked_car_and_teammates() -> None:
+    episodes: list[EpisodeResult] = [
+        _episode([1], [1.0, 4.0, 3.0], [False, True, True]),
+        _episode([1], [5.0, 0.0, 7.0], [False, False, False]),
+    ]
+    result: dict = _summarize(0.1, episodes)
+    assert result["attacked_return_mean"] == pytest.approx(2.0)  # 4 and 0
+    assert result["attacked_return_std"] == pytest.approx(2.0)
+    assert result["teammate_return_mean"] == pytest.approx(4.0)  # (1 + 3) / 2 and (5 + 7) / 2
+    assert result["teammate_return_std"] == pytest.approx(2.0)
+    assert result["teammate_crash_rate"] == pytest.approx(0.25)  # 1 of 2, then 0 of 2
+    assert result["episode_agent_returns"] == [[1.0, 4.0, 3.0], [5.0, 0.0, 7.0]]
+    assert result["episode_agent_crashed"] == [[False, True, True], [False, False, False]]
+    assert result["return_mean"] == pytest.approx(np.mean([8 / 3, 4.0]))  # team keys unchanged
+
+
+def test_summary_without_attacked_cars_has_only_teammates() -> None:
+    result: dict = _summarize(0.0, [_episode([], [1.0, 2.0, 3.0], [True, False, False])])
+    assert result["attacked_return_mean"] is None
+    assert result["attacked_return_std"] is None
+    assert result["teammate_return_mean"] == pytest.approx(2.0)
+    assert result["teammate_crash_rate"] == pytest.approx(1 / 3)
+
+
+def test_summary_with_every_car_attacked_has_no_teammates() -> None:
+    result: dict = _summarize(0.1, [_episode([0, 1, 2], [1.0, 2.0, 3.0], [True, False, False])])
+    assert result["attacked_return_mean"] == pytest.approx(2.0)
+    assert result["teammate_return_mean"] is None
+    assert result["teammate_return_std"] is None
+    assert result["teammate_crash_rate"] is None
+
+
+def test_summary_without_crashes_has_no_teammate_crash_rate() -> None:
+    result: dict = _summarize(0.1, [_episode([1], [1.0, 2.0, 3.0], None)])
+    assert result["teammate_return_mean"] == pytest.approx(2.0)
+    assert result["teammate_crash_rate"] is None
+    assert result["episode_agent_crashed"] == [None]
+
+
+def test_summary_without_per_car_values_has_none() -> None:
+    result: dict = _summarize(0.1, [_episode([1], None, None)])
+    for key in (
+        "attacked_return_mean", "attacked_return_std", "teammate_return_mean",
+        "teammate_return_std", "teammate_crash_rate",
+    ):
+        assert result[key] is None
+    assert result["episode_agent_returns"] == [None]
+
+
+class _ScriptedEnv:
+    """Returns fixed per-car rewards and terminations, one entry per step."""
+
+    def __init__(self, obs_dim: int, rewards: list[list[float]], terminated: list[list[bool]]) -> None:
+        self._obs = np.zeros((N_AGENTS, obs_dim), dtype=np.float32)
+        self._rewards = rewards
+        self._terminated = terminated
+        self._step = 0
+        self.unwrapped = self
+
+    def reset(self, seed: int | None = None) -> tuple[np.ndarray, dict]:
+        self._step = 0
+        return self._obs, {}
+
+    def step(self, actions: tuple[int, ...]) -> tuple:
+        rewards, terminated = self._rewards[self._step], self._terminated[self._step]
+        self._step += 1
+        return self._obs, rewards, terminated, False, {}
+
+    def close(self) -> None:
+        pass
+
+
+def test_player_masks_each_cars_return_after_it_terminates() -> None:
+    checkpoint: dict = _checkpoint("highway")
+    player: DqnPlayer = build_dqn_player(checkpoint, render=False)
+    player._env.close()
+    rewards: list[list[float]] = [[1.0] * N_AGENTS, [2.0] * N_AGENTS, [4.0] * N_AGENTS]
+    car_0_ends: list[bool] = [True] + [False] * (N_AGENTS - 1)
+    terminated: list[list[bool]] = [[False] * N_AGENTS, car_0_ends, [True] * N_AGENTS]
+    player._env = _ScriptedEnv(checkpoint["obs_dim"], rewards, terminated)
+    player.start_episode(seed=0)
+    results = [player.step() for _ in range(3)]
+    assert results[-1].finished
+    # car 0 keeps its own reward of the step it terminates in, then adds 0
+    assert results[-1].agent_returns == [3.0] + [7.0] * (N_AGENTS - 1)
+    assert sum(result.reward for result in results) == pytest.approx(np.mean(results[-1].agent_returns))
+    assert results[-1].agent_crashed is None  # no vehicles
+    player.start_episode(seed=0)
+    assert player.step().agent_returns == [1.0] * N_AGENTS  # reset per episode

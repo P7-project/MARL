@@ -5,10 +5,28 @@ import numpy as np
 from gymnasium import spaces
 from mpe2 import simple_spread_v3
 
-# 0 makes every agent receive only the shared landmark-coverage reward. The local
-# collision penalty (-1 per collision) is weighted by local_ratio, so it is omitted.
+# MPE2's local term is only the collision penalty. The shared reward is replaced by
+# each agent's own nearest-landmark distance here, so the collision penalty stays
+# disabled.
 SIMPLE_SPREAD_LOCAL_RATIO: float = 0.0
+DEFAULT_SIMPLE_SPREAD_TEAM_WEIGHT: float = 1.0
 SIMPLE_SPREAD_MAX_CYCLES: int = 25  # MPE2 default episode length
+
+
+def simple_spread_individual_rewards(
+    agent_positions: np.ndarray, landmark_positions: np.ndarray
+) -> tuple[float, ...]:
+    """Each agent's negative distance to its nearest landmark.
+
+    The shared reward is G = -sum over landmarks of the closest agent's distance.
+    Agent i's individual reward is -min over landmarks of the distance from agent i to
+    that landmark, the coverage the agent provides on its own. It is highest (least
+    negative) when the agent sits on a landmark and falls as the agent moves away.
+    """
+    distances = np.linalg.norm(
+        agent_positions[:, None, :] - landmark_positions[None, :, :], axis=-1
+    )
+    return tuple(-float(distances[agent].min()) for agent in range(distances.shape[0]))
 
 
 def simple_spread_obs_dim(n_agents: int) -> int:
@@ -30,8 +48,9 @@ class SimpleSpreadEnv(gym.Env[TeamObs, TeamAction]):
 
     Observations and actions are tuples in the fixed order agent_0 ... agent_{N-1}.
     Observations leave out MPE2's always-zero communication features.
-    The reward is the shared global reward, returned once per step rather than once per
-    agent. Termination and truncation stay separate, so time limits can be bootstrapped.
+    The reward is one value per agent, in agent order. team_weight mixes the shared
+    landmark-coverage reward (1) with each agent's own nearest-landmark distance (0).
+    Termination and truncation stay separate, so time limits can be bootstrapped.
     """
 
     metadata = {"render_modes": ["human", "rgb_array"]}
@@ -41,8 +60,12 @@ class SimpleSpreadEnv(gym.Env[TeamObs, TeamAction]):
         n_agents: int,
         render_mode: str | None = None,
         max_cycles: int = SIMPLE_SPREAD_MAX_CYCLES,
+        team_weight: float = DEFAULT_SIMPLE_SPREAD_TEAM_WEIGHT,
     ) -> None:
+        if not 0.0 <= team_weight <= 1.0:
+            raise ValueError(f"team_weight must be in [0, 1], got {team_weight}")
         self.render_mode = render_mode
+        self.config: dict[str, float] = {"team_reward_weight": team_weight}
         self._env = simple_spread_v3.parallel_env(
             N=n_agents,
             local_ratio=SIMPLE_SPREAD_LOCAL_RATIO,
@@ -69,18 +92,19 @@ class SimpleSpreadEnv(gym.Env[TeamObs, TeamAction]):
 
     def step(
         self, action: TeamAction
-    ) -> tuple[TeamObs, float, bool, bool, dict[str, object]]:
-        """Apply one action per agent and return the team transition."""
+    ) -> tuple[TeamObs, tuple[float, ...], bool, bool, dict[str, object]]:
+        """Apply one action per agent and return the team transition with one reward per agent."""
         actions = {
             name: int(agent_action)
             for name, agent_action in zip(self._agent_names, action, strict=True)
         }
         observations, rewards, terminations, truncations, _infos = self._env.step(actions)
         # local_ratio=0 gives every agent the same global reward, so count it once.
-        reward = float(rewards[self._agent_names[0]])
+        global_reward = float(rewards[self._agent_names[0]])
+        agent_rewards = self._agent_rewards(global_reward)
         terminated = any(terminations[name] for name in self._agent_names)
         truncated = any(truncations[name] for name in self._agent_names)
-        return self._ordered_obs(observations), reward, terminated, truncated, {}
+        return self._ordered_obs(observations), agent_rewards, terminated, truncated, {}
 
     # gymnasium declares render() with an unbound RenderFrame TypeVar, so no concrete
     # return type can match it.
@@ -93,6 +117,27 @@ class SimpleSpreadEnv(gym.Env[TeamObs, TeamAction]):
     def close(self) -> None:
         """Close the MPE2 env and its window."""
         self._env.close()
+
+    def _agent_rewards(self, global_reward: float) -> tuple[float, ...]:
+        """Blend the shared reward with each agent's nearest-landmark coverage."""
+        weight: float = self.config["team_reward_weight"]
+        if weight == 1.0:
+            return (global_reward,) * len(self._agent_names)
+        world = self._env.unwrapped.world
+        positions_by_name = {agent.name: agent.state.p_pos for agent in world.agents}
+        agent_positions = np.asarray(
+            [positions_by_name[name] for name in self._agent_names]
+        )
+        landmark_positions = np.asarray(
+            [landmark.state.p_pos for landmark in world.landmarks]
+        )
+        individual_rewards = simple_spread_individual_rewards(
+            agent_positions, landmark_positions
+        )
+        return tuple(
+            weight * global_reward + (1.0 - weight) * individual_reward
+            for individual_reward in individual_rewards
+        )
 
     def _kept_space(self, space: spaces.Space) -> spaces.Box:
         assert isinstance(space, spaces.Box)

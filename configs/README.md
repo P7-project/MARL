@@ -5,29 +5,25 @@ It replaces a long command line and keeps the settings of an experiment in one p
 
 ## Files
 
-All highway and intersection configs use per-car episode ending and individual rewards (`reward: team` with `team_weight: 0`, so each agent learns only from its own reward).
-
-| File | Mode | Environment |
-|---|---|---|
-| `dqn_highway_individual_per_car.json` | `dqn` (vanilla MARL DQN baseline) | highway, 3 agents |
-| `wocar_dqn_highway_individual_per_car.json` | `wocar_dqn` | highway, 3 agents |
-| `dqn_intersection_individual_per_car.json` | `dqn` (vanilla MARL DQN baseline) | intersection, 2 agents |
-| `wocar_dqn_intersection_individual_per_car.json` | `wocar_dqn` | intersection, 2 agents |
-| `wocar_dqn_simple_spread_3agents_1M.json` | `wocar_dqn` | Simple Spread, 3 agents |
+- `highway/`, `intersection/`, `mpe/`: the paper experiments. One file per model and number of agents, named `<model>-<env>-<n>.json`: model `dqn` (vanilla MARL DQN baseline) or `wocar` (WocaR-DQN), env `high`, `inter` or `mpe`, and n 1, 3 or 5 agents.
+  Both models use the same learning settings: the code defaults, 5M steps and double DQN. Highway and intersection: individual rewards (`reward: team`, `team_weight: 0`) and per-car ending. MPE: the individual Simple Spread reward (`team_weight: 0`, each agent's distance to its nearest landmark), and the episode ends for all agents together; the `reward` key in its files is still ignored.
+  The WocaR files add `kappa_reg` 0.02, `regularizer_margin` 1, `dqn_kappa_wst_final` 0.5, `kappa_wst_start_fraction` 1/3, and `eps_final` 0.025 (highway, intersection) or 0.05 (mpe).
+- `test/`: the small configs the tests load. Do not use them for experiments.
+- Older or scratch configs, not used in the paper: `old/`, `mpe_runs/`, `optuna_intersection.json`, `dqn-high-ind-per-3.json`, `dqn-high-ind-per-3-regfix.json`, `wocar-int-ind-per-5.json`, `wocar-int-team-per-3.json`.
 
 ## How to use
 
 Run from the repository root:
 
 ```bash
-uv run scripts/train.py --config configs/wocar_dqn_highway_individual_per_car.json
+uv run scripts/train.py --config configs/intersection/wocar-inter-1.json
 ```
 
 - Values in the file replace the defaults of `build_parser` in `scripts/train.py`.
 - Flags given on the command line override the file. For a short test run of the example:
 
   ```bash
-  uv run scripts/train.py --config configs/wocar_dqn_highway_individual_per_car.json --total-steps 6000 --warmup 500
+  uv run scripts/train.py --config configs/intersection/wocar-inter-1.json --total-steps 6000 --warmup 500
   ```
 
 - Keys are the argparse dest names: the flag without the leading `--`, with `-` replaced by `_`.
@@ -42,7 +38,7 @@ uv run scripts/train.py --config configs/wocar_dqn_highway_individual_per_car.js
 
 ## How to make a new config
 
-1. Copy the example: `cp configs/wocar_dqn_highway_individual_per_car.json configs/<new_name>.json`.
+1. Copy the example: `cp configs/intersection/wocar-inter-1.json configs/<new_name>.json`.
 2. Change the values you need, and add keys from the table below. Keys you leave out keep their default.
 3. Use one file per experiment, named after what it runs (mode, environment, the setting that differs).
 
@@ -65,7 +61,7 @@ Defaults are the `build_parser` defaults (see also `scripts/train.md`).
 | `agents` | Number of controlled vehicles. | int | 3 | mappo, wocar_dqn, dqn |
 | `reward` | Reward function for the multi-agent environments (`marl.reward_funcs`). | keys of `REWARD_FUNCTIONS` in `src/marl/reward_funcs.py` | `team` | mappo, wocar_dqn, dqn |
 | `episode_ending` | How a highway episode ends; applies to highway only. `fleet`: any crash ends it for every car. `per_car`: a crashed car stops on its own (it stays on the road as a stopped obstacle) and the episode ends when all cars are done or at the time limit. Intersection always ends per car and rejects `fleet`; `simple_spread` rejects any value; `mappo` rejects `per_car`. | `fleet`, `per_car`, or `null` | `null` (fleet for highway, per car for intersection) | wocar_dqn, dqn |
-| `team_weight` | Weight of the teammates' mean reward in each agent's reward, in [0, 1]. Only used by `reward: team`. | float or `null` | `null` (0.25 for highway, 0.1 for intersection) | mappo, wocar_dqn, dqn |
+| `team_weight` | Weight of the teammates' mean reward in each agent's reward, in [0, 1]. Only used by `reward: team` on the driving envs. On `simple_spread` it mixes the shared coverage reward with each agent's distance to its nearest landmark (1 = shared reward only, 0 = individual reward only); MPE2's collision penalty stays disabled. | float or `null` | `null` (0.25 for highway, 0.1 for intersection, 1 for simple_spread) | mappo, wocar_dqn, dqn |
 | `render` | Show the current policy in a separate window while training. | bool | `false` | mappo, wocar_dqn, dqn |
 | `render_fps` | Frames per second of the render process. | float | 15.0 | mappo, wocar_dqn, dqn |
 | `render_publish_every` | Training steps between weight publishes. | int | 100 | mappo, wocar_dqn, dqn |
