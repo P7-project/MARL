@@ -79,7 +79,7 @@ Both models use the same learning settings: the code defaults, 5M steps and doub
 | PPO | yes | yes | no |
 | WocaR shared (`--eps-final`, `--kappa-reg`) | no | yes | yes |
 | WocaR-PPO only | no | yes | no |
-| WocaR-DQN only | no | no | yes |
+| WocaR-DQN only | no | no | yes | 
 
 An argument a mode does not read is accepted and ignored.
 
